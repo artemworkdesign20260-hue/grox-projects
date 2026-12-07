@@ -38,14 +38,25 @@ async def ping(interaction: discord.Interaction):
 async def on_ready():
     """Подія, що спрацьовує після підключення до Discord."""
     global discord_ready
-    discord_ready = True
+    discord_ready = False
     logger.info(f"Logged in as {client.user} (ID: {client.user.id})")
-    # Sync commands with Discord (required for slash commands)
+    # Slash commands must sync before readiness is reported.
     try:
-        await tree.sync()
-        logger.info("Slash commands synced successfully.")
-    except Exception as e:
-        logger.error(f"Failed to sync slash commands: {e}")
+        synced = await tree.sync()
+        logger.info("Slash commands synced successfully: %s", len(synced))
+    except Exception:
+        discord_ready = False
+        logger.exception("Failed to sync slash commands; bot remains not ready.")
+        raise
+    discord_ready = True
+
+
+@client.event
+async def on_disconnect():
+    """Clear readiness immediately when the Discord Gateway disconnects."""
+    global discord_ready
+    discord_ready = False
+    logger.warning("Discord Gateway disconnected; readiness cleared.")
 
 
 # ----------------------------------------------------------------------
