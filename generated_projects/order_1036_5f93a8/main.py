@@ -34,11 +34,19 @@ async def ping(interaction: discord.Interaction):
 @bot.event
 async def on_ready():
     global discord_ready
+    discord_ready = False
     await tree.sync()
-    discord_ready = True
-    print(f"Logged in as {bot.user} (ID: {bot.id})")
+    print(f"Logged in as {bot.user}")
     print("Slash commands synced.")
+    discord_ready = True
     print("Discord ready flag set to True for health endpoint.")
+
+
+@bot.event
+async def on_disconnect():
+    global discord_ready
+    discord_ready = False
+    print("Discord Gateway disconnected; readiness cleared.")
 
 
 # ---------- Health HTTP Server ----------
