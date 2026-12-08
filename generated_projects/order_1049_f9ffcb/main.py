@@ -25,7 +25,12 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 # ---------- Health endpoint ----------
 async def health_handler(request: web.Request) -> web.Response:
     """Повертає статус health‑check."""
-    return web.json_response({"status": "ok", "discord_ready": discord_ready})
+    return web.json_response({
+        "status": "ok",
+        "discord_ready": discord_ready,
+        "bot_id": str(bot.user.id) if bot.user else None,
+        "guild_count": len(bot.guilds),
+    })
 
 
 async def start_health_server() -> web.AppRunner:
@@ -41,6 +46,33 @@ async def start_health_server() -> web.AppRunner:
 
 
 # ---------- Події ----------
+async def sync_guild_commands(guild: discord.Guild) -> int:
+    """Синхронізує команди для одного сервера."""
+    bot.tree.copy_global_to(guild=guild)
+    synced = await bot.tree.sync(guild=guild)
+    logging.info(
+        "Slash-команди синхронізовано для сервера %s (%s): %s команд",
+        guild.name, guild.id, len(synced)
+    )
+    return len(synced)
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild) -> None:
+    """Синхронізує slash-команди одразу після додавання бота на сервер."""
+    try:
+        count = await sync_guild_commands(guild)
+        logging.info(
+            "Новий сервер підключено; синхронізовано %s команд для %s (%s)",
+            count, guild.name, guild.id
+        )
+    except Exception:
+        logging.exception(
+            "Не вдалося синхронізувати команди після додавання на сервер %s (%s)",
+            guild.name, guild.id
+        )
+
+
 @bot.event
 async def on_ready() -> None:
     """Подія, що спрацьовує коли бот підключився до Discord."""
@@ -51,13 +83,7 @@ async def on_ready() -> None:
             # щоб вони з'являлися одразу, а не чекали глобального поширення.
             synced_total = 0
             for guild in bot.guilds:
-                bot.tree.copy_global_to(guild=guild)
-                synced = await bot.tree.sync(guild=guild)
-                synced_total += len(synced)
-                logging.info(
-                    "Slash-команди синхронізовано для сервера %s (%s): %s команд",
-                    guild.name, guild.id, len(synced)
-                )
+                synced_total += await sync_guild_commands(guild)
             # Зберігаємо також глобальну синхронізацію для інших серверів.
             await bot.tree.sync()
             commands_synced = True
