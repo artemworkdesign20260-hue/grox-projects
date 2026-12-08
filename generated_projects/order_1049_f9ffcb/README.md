@@ -18,7 +18,7 @@
 
 ## Health check
 
-GET / повертає JSON зі статусом процесу та discord_ready.
+GET / повертає JSON зі статусом процесу, discord_ready, bot_id та guild_count.
 
 ## Залежності
 
