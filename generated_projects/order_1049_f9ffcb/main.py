@@ -197,7 +197,6 @@ async def unban(interaction: Interaction, user_id: int) -> None:
     await interaction.response.defer()
     try:
         bans = await interaction.guild.bans()
-        target = discord.Object(id=user_id)
         for ban_entry in bans:
             if ban_entry.user.id == user_id:
                 await interaction.guild.unban(ban_entry.user)
@@ -219,7 +218,7 @@ async def userinfo(interaction: Interaction, member: discord.Member) -> None:
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.add_field(name="ID", value=str(member.id), inline=False)
     embed.add_field(name="Ім'я", value=member.display_name, inline=False)
-    embed.add_field(name="Статус", value=str(member.status).title(), inline=False)
+    embed.add_field(name="Акаунт створено", value=member.created_at.strftime("%Y-%m-%d %H:%M:%S"), inline=False)
     roles = ", ".join([r.mention for r in member.roles if r.name != "@everyone"])
     embed.add_field(name="Ролі", value=roles or "Немає", inline=False)
     embed.add_field(
@@ -234,10 +233,12 @@ async def userinfo(interaction: Interaction, member: discord.Member) -> None:
 async def serverinfo(interaction: Interaction) -> None:
     guild = interaction.guild
     embed = discord.Embed(title="Інформація про сервер", color=discord.Color.purple())
-    embed.set_thumbnail(url=guild.icon.url if guild.icon else "")
+    if guild.icon:
+        embed.set_thumbnail(url=guild.icon.url)
     embed.add_field(name="Назва", value=guild.name, inline=False)
     embed.add_field(name="ID", value=str(guild.id), inline=False)
-    embed.add_field(name="Власник", value=guild.owner.mention, inline=False)
+    owner_mention = guild.owner.mention if guild.owner else f"<@{guild.owner_id}>"
+    embed.add_field(name="Власник", value=owner_mention, inline=False)
     embed.add_field(name="Кількість учасників", value=str(guild.member_count), inline=False)
     embed.add_field(
         name="Створено",
