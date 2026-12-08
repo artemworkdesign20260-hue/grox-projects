@@ -4,7 +4,7 @@ import logging
 
 import aiohttp
 import discord
-from discord import app_commands, Interaction, PermissionOverwrite
+from discord import app_commands, Interaction
 from discord.ext import commands
 from aiohttp import web
 
@@ -201,6 +201,7 @@ async def help_cmd(interaction: Interaction) -> None:
 
 
 @bot.tree.command(name="clear", description="Видаляє вказану кількість останніх повідомлень.")
+@app_commands.guild_only()
 @app_commands.describe(count="Кількість повідомлень (1‑100)")
 async def clear(interaction: Interaction, count: int) -> None:
     if not interaction.user.guild_permissions.manage_messages:
@@ -224,6 +225,7 @@ async def clear(interaction: Interaction, count: int) -> None:
 
 
 @bot.tree.command(name="kick", description="Вигнати користувача з сервера.")
+@app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def kick(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
     if not interaction.user.guild_permissions.kick_members:
@@ -244,6 +246,7 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 
 
 @bot.tree.command(name="ban", description="Забанити користувача.")
+@app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
     if not interaction.user.guild_permissions.ban_members:
@@ -264,6 +267,7 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
 
 
 @bot.tree.command(name="unban", description="Зняти бан за ID користувача.")
+@app_commands.guild_only()
 @app_commands.describe(user_id="ID користувача")
 async def unban(interaction: Interaction, user_id: int) -> None:
     if not interaction.user.guild_permissions.ban_members:
@@ -289,6 +293,7 @@ async def unban(interaction: Interaction, user_id: int) -> None:
 
 
 @bot.tree.command(name="userinfo", description="Інформація про користувача.")
+@app_commands.guild_only()
 @app_commands.describe(member="Користувач")
 async def userinfo(interaction: Interaction, member: discord.Member) -> None:
     embed = discord.Embed(title="Інформація про користувача", color=discord.Color.green())
@@ -307,6 +312,7 @@ async def userinfo(interaction: Interaction, member: discord.Member) -> None:
 
 
 @bot.tree.command(name="serverinfo", description="Інформація про сервер.")
+@app_commands.guild_only()
 async def serverinfo(interaction: Interaction) -> None:
     guild = interaction.guild
     embed = discord.Embed(title="Інформація про сервер", color=discord.Color.purple())
@@ -348,9 +354,6 @@ async def poll(interaction: Interaction, question: str) -> None:
 
 # ---------- Запуск ----------
 PORT = int(os.getenv("PORT", "10000"))
-DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-
-
 async def main() -> None:
     token = os.getenv("DISCORD_TOKEN")
     if not token:
