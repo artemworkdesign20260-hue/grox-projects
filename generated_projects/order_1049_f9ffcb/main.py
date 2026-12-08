@@ -19,7 +19,49 @@ logging.basicConfig(
 
 # Інтенти
 intents = discord.Intents.default()
+# Потрібно ввімкнути Message Content Intent у Discord Developer Portal.
+intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+CHAT_HISTORY: dict[str, list[dict[str, str]]] = {}
+MAX_HISTORY_MESSAGES = 12
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+
+
+async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
+    """Генерує відповідь через Groq; історія обмежена останніми повідомленнями."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        return "Я можу відповідати на команди, але розмовний ШІ ще не налаштований: потрібно додати GROQ_API_KEY у налаштування Render."
+
+    history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
+    history = CHAT_HISTORY.setdefault(history_key, [])
+    messages = [
+        {"role": "system", "content": "Ти дружній, корисний Discord-бот. Відповідай мовою користувача, коротко й зрозуміло. Не вигадуй фактів."},
+        *history[-MAX_HISTORY_MESSAGES:],
+        {"role": "user", "content": prompt[:6000]},
+    ]
+    timeout = aiohttp.ClientTimeout(total=35)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(
+            GROQ_CHAT_URL,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"model": GROQ_MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 700},
+        ) as response:
+            if response.status != 200:
+                detail = (await response.text())[:500]
+                logging.error("Groq chat API returned %s: %s", response.status, detail)
+                raise RuntimeError(f"Groq API HTTP {response.status}")
+            data = await response.json()
+
+    answer = data["choices"][0]["message"]["content"].strip()
+    if not answer:
+        raise RuntimeError("Groq returned an empty answer")
+    history.extend([{"role": "user", "content": prompt[:6000]}, {"role": "assistant", "content": answer}])
+    CHAT_HISTORY[history_key] = history[-MAX_HISTORY_MESSAGES:]
+    return answer[:1900]
+
 
 
 # ---------- Health endpoint ----------
@@ -104,6 +146,40 @@ async def on_disconnect() -> None:
     global discord_ready
     discord_ready = False
     logging.warning("Бот роз’єднано від Discord")
+
+
+
+@bot.event
+async def on_message(message: discord.Message) -> None:
+    """Відповідає на згадки, відповіді на повідомлення бота та приватні повідомлення."""
+    if message.author.bot:
+        return
+    await bot.process_commands(message)
+    is_dm = message.guild is None
+    is_mentioned = bot.user is not None and bot.user in message.mentions
+    is_reply_to_bot = False
+    if message.reference and message.reference.message_id:
+        try:
+            referenced = message.reference.resolved
+            if referenced is None:
+                referenced = await message.channel.fetch_message(message.reference.message_id)
+            is_reply_to_bot = referenced.author.id == bot.user.id if bot.user else False
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            logging.debug("Не вдалося прочитати повідомлення, на яке відповіли.")
+    if not (is_dm or is_mentioned or is_reply_to_bot):
+        return
+    prompt = message.content
+    if bot.user:
+        prompt = prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
+    if not prompt:
+        prompt = "Привіт! Коротко розкажи, чим можеш допомогти."
+    try:
+        async with message.channel.typing():
+            answer = await generate_chat_reply(message, prompt)
+        await message.reply(answer, mention_author=False)
+    except Exception:
+        logging.exception("Помилка під час генерації відповіді в чаті")
+        await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
 
 
 # ---------- Команди ----------
