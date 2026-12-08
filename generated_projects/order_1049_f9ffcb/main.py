@@ -28,7 +28,7 @@ async def health_handler(request: web.Request) -> web.Response:
     return web.json_response({
         "status": "ok",
         "discord_ready": discord_ready,
-        "bot_id": str(bot.user.id) if bot.user else None,
+        "bot_id": bot.user.id if bot.user else None,
         "guild_count": len(bot.guilds),
     })
 
