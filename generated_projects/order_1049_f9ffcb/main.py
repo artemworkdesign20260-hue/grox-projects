@@ -1,6 +1,7 @@
 import asyncio
 import os
 import logging
+from collections import OrderedDict
 
 import aiohttp
 import discord
@@ -24,7 +25,8 @@ intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-CHAT_HISTORY: dict[str, list[dict[str, str]]] = {}
+CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
+MAX_CHAT_SESSIONS = 500
 MAX_HISTORY_MESSAGES = 12
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
@@ -38,6 +40,9 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
 
     history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
     history = CHAT_HISTORY.setdefault(history_key, [])
+    CHAT_HISTORY.move_to_end(history_key)
+    if len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
+        CHAT_HISTORY.popitem(last=False)
     messages = [
         {"role": "system", "content": "Ти дружній, корисний Discord-бот. Відповідай мовою користувача, коротко й зрозуміло. Не вигадуй фактів."},
         *history[-MAX_HISTORY_MESSAGES:],
@@ -228,6 +233,9 @@ async def clear(interaction: Interaction, count: int) -> None:
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def kick(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
+    if len(reason) > 450:
+        await interaction.response.send_message("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
+        return
     if not interaction.user.guild_permissions.kick_members:
         await interaction.response.send_message(
             "❌ У вас немає прав `Kick Members`.", ephemeral=True
@@ -249,6 +257,9 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
+    if len(reason) > 450:
+        await interaction.response.send_message("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
+        return
     if not interaction.user.guild_permissions.ban_members:
         await interaction.response.send_message(
             "❌ У вас немає прав `Ban Members`.", ephemeral=True
@@ -302,6 +313,8 @@ async def userinfo(interaction: Interaction, member: discord.Member) -> None:
     embed.add_field(name="Ім'я", value=member.display_name, inline=False)
     embed.add_field(name="Акаунт створено", value=member.created_at.strftime("%Y-%m-%d %H:%M:%S"), inline=False)
     roles = ", ".join([r.mention for r in member.roles if r.name != "@everyone"])
+    if len(roles) > 1024:
+        roles = roles[:1021] + "..."
     embed.add_field(name="Ролі", value=roles or "Немає", inline=False)
     embed.add_field(
         name="Приєднався",
@@ -343,6 +356,9 @@ async def avatar(interaction: Interaction, member: discord.Member = None) -> Non
 @bot.tree.command(name="poll", description="Створити опитування.")
 @app_commands.describe(question="Питання для опитування")
 async def poll(interaction: Interaction, question: str) -> None:
+    if len(question) > 1900:
+        await interaction.response.send_message("❌ Питання має бути не довшим за 1900 символів.", ephemeral=True)
+        return
     await interaction.response.send_message(f"📊 **Опитування:** {question}")
     message = await interaction.original_response()
     try:
