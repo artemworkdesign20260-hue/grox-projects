@@ -288,8 +288,7 @@ async def unban(interaction: Interaction, user_id: int) -> None:
         return
     await interaction.response.defer()
     try:
-        bans = await interaction.guild.bans()
-        for ban_entry in bans:
+        async for ban_entry in interaction.guild.bans():
             if ban_entry.user.id == user_id:
                 await interaction.guild.unban(ban_entry.user)
                 await interaction.followup.send(
