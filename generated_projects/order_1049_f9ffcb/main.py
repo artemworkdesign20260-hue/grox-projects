@@ -47,11 +47,26 @@ async def on_ready() -> None:
     global discord_ready, commands_synced
     if not commands_synced:
         try:
+            # Синхронізуємо команди безпосередньо з кожним сервером,
+            # щоб вони з'являлися одразу, а не чекали глобального поширення.
+            synced_total = 0
+            for guild in bot.guilds:
+                bot.tree.copy_global_to(guild=guild)
+                synced = await bot.tree.sync(guild=guild)
+                synced_total += len(synced)
+                logging.info(
+                    "Slash-команди синхронізовано для сервера %s (%s): %s команд",
+                    guild.name, guild.id, len(synced)
+                )
+            # Зберігаємо також глобальну синхронізацію для інших серверів.
             await bot.tree.sync()
             commands_synced = True
-            logging.info("Slash‑команди синхронізовано")
-        except Exception as e:
-            logging.error(f"Не вдалося синхронізувати команди: {e}")
+            logging.info(
+                "Синхронізацію завершено. Серверів: %s; локально синхронізовано команд: %s",
+                len(bot.guilds), synced_total
+            )
+        except Exception:
+            logging.exception("Не вдалося синхронізувати slash-команди")
             return
     discord_ready = True
     logging.info(f"Бот готовий: {bot.user} (ID: {bot.user.id})")
