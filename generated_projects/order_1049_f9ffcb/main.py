@@ -2,6 +2,7 @@ import asyncio
 import os
 import logging
 
+import aiohttp
 import discord
 from discord import app_commands, Interaction, PermissionOverwrite
 from discord.ext import commands
