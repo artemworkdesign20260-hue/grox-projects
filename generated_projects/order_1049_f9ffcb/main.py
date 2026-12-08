@@ -160,6 +160,10 @@ async def on_message(message: discord.Message) -> None:
     """Відповідає на згадки, відповіді на повідомлення бота та приватні повідомлення."""
     if message.author.bot:
         return
+    logging.info(
+        "Отримано повідомлення: author_id=%s guild_id=%s channel_id=%s",
+        message.author.id, message.guild.id if message.guild else "DM", message.channel.id
+    )
     await bot.process_commands(message)
     is_dm = message.guild is None
     is_mentioned = bot.user is not None and bot.user in message.mentions
@@ -172,8 +176,13 @@ async def on_message(message: discord.Message) -> None:
             is_reply_to_bot = referenced.author.id == bot.user.id if bot.user else False
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             logging.debug("Не вдалося прочитати повідомлення, на яке відповіли.")
+    logging.info(
+        "Перевірка відповіді: is_dm=%s is_mentioned=%s is_reply_to_bot=%s",
+        is_dm, is_mentioned, is_reply_to_bot
+    )
     if not (is_dm or is_mentioned or is_reply_to_bot):
         return
+    logging.info("Повідомлення прийнято для AI-відповіді")
     prompt = message.content
     if bot.user:
         prompt = prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
