@@ -201,6 +201,14 @@ async def on_disconnect() -> None:
     logging.warning("Бот роз’єднано від Discord")
 
 
+@bot.event
+async def on_resumed() -> None:
+    """Оновлює стан готовності після успішного відновлення сесії Discord."""
+    global discord_ready
+    discord_ready = True
+    logging.info("З'єднання з Discord успішно відновлено")
+
+
 
 @bot.event
 async def on_message(message: discord.Message) -> None:
