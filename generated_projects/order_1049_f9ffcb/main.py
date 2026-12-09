@@ -198,9 +198,9 @@ async def on_message(message: discord.Message) -> None:
 
 
 # ---------- Діагностика Discord interactions ----------
-@bot.event
-async def on_interaction(interaction: discord.Interaction) -> None:
-    """Фіксує факт отримання кожної взаємодії від Discord."""
+@bot.listen("on_interaction")
+async def log_interaction(interaction: discord.Interaction) -> None:
+    """Логує взаємодію, не замінюючи штатний обробник slash-команд."""
     data = interaction.data if isinstance(interaction.data, dict) else {}
     command_name = data.get("name", "unknown")
     logging.info(
@@ -211,9 +211,6 @@ async def on_interaction(interaction: discord.Interaction) -> None:
         interaction.guild_id,
         interaction.user.id,
     )
-    # Overriding Bot.on_interaction disables discord.py's automatic
-    # application-command dispatch unless the command tree is called here.
-    await bot.tree._from_interaction(interaction)
 
 
 @bot.tree.error
