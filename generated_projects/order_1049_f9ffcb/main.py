@@ -45,7 +45,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     CHAT_HISTORY.move_to_end(history_key)
     if len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
         CHAT_HISTORY.popitem(last=False)
-    command_catalog = "\\n".join(
+    command_catalog = "\n".join(
         f"/{command.name} — {command.description or 'Опис відсутній'}"
         for command in bot.tree.get_commands()
     )
