@@ -25,7 +25,12 @@ intents = discord.Intents.default()
 intents.message_content = True
 # Дозволяє боту отримувати приватні повідомлення (DM).
 intents.dm_messages = True
-bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
+bot = commands.Bot(
+    command_prefix="!",
+    intents=intents,
+    help_command=None,
+    allowed_mentions=discord.AllowedMentions.none(),
+)
 
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
