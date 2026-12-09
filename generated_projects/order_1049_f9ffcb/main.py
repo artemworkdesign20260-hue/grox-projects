@@ -42,8 +42,6 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     """Генерує відповідь через Groq; історія обмежена останніми повідомленнями."""
     api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        return "Я можу відповідати на команди, але розмовний ШІ ще не налаштований: потрібно додати GROQ_API_KEY у налаштування Render."
 
     history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
     history = CHAT_HISTORY.setdefault(history_key, [])
@@ -63,13 +61,18 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
         )
     ) or any(
         phrase in normalized_prompt
-        for phrase in ("list all commands", "show commands", "available commands")
+        for phrase in (
+            "list all commands", "show commands", "available commands",
+            "що ти вмієш", "що ти можеш", "чим можеш допомогти",
+            "які в тебе можливості", "what can you do", "what are your capabilities"
+        )
     )
     if asks_for_command_list:
         answer = (
             "Я можу спілкуватися в особистих повідомленнях, відповідати на згадки "
             "та відповіді на мої повідомлення на сервері. Також я маю такі slash-команди "
             "(використовуй /):\n\n" + command_catalog
+            + "\n\nДля /clear, /kick, /ban та /unban потрібні відповідні права на сервері."
         )
         history.extend([
             {"role": "user", "content": prompt[:6000]},
@@ -77,6 +80,8 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
         ])
         CHAT_HISTORY[history_key] = history[-MAX_HISTORY_MESSAGES:]
         return answer[:1900]
+    if not api_key:
+        return "Я можу відповідати на команди, але розмовний ШІ ще не налаштований: потрібно додати GROQ_API_KEY у налаштування Render."
     system_prompt = (
         "Ти дружній Discord-бот Grox Builder. Відповідай мовою користувача, коротко й зрозуміло. "
         "КРИТИЧНО: не вигадуй команд, функцій, інтеграцій або доступу до актуальних даних. "
@@ -249,7 +254,10 @@ async def on_message(message: discord.Message) -> None:
         await message.reply(answer, mention_author=False)
     except Exception:
         logging.exception("Помилка під час генерації відповіді в чаті")
-        await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
+        try:
+            await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
+        except discord.HTTPException:
+            logging.exception("Не вдалося надіслати повідомлення про помилку в чаті")
 
 
 # ---------- Діагностика Discord interactions ----------
