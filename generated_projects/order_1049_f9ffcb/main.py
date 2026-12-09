@@ -25,7 +25,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 # Дозволяє боту отримувати приватні повідомлення (DM).
 intents.dm_messages = True
-bot = commands.Bot(command_prefix="!", intents=intents)
+bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
@@ -49,6 +49,29 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
         f"/{command.name} — {command.description or 'Опис відсутній'}"
         for command in bot.tree.get_commands()
     )
+    normalized_prompt = prompt.casefold()
+    asks_for_command_list = (
+        "команд" in normalized_prompt
+        and any(
+            word in normalized_prompt
+            for word in ("список", "перелік", "покажи", "усі", "всі", "які")
+        )
+    ) or any(
+        phrase in normalized_prompt
+        for phrase in ("list all commands", "show commands", "available commands")
+    )
+    if asks_for_command_list:
+        answer = (
+            "Я можу спілкуватися в особистих повідомленнях, відповідати на згадки "
+            "та відповіді на мої повідомлення на сервері. Також я маю такі slash-команди "
+            "(використовуй /):\n\n" + command_catalog
+        )
+        history.extend([
+            {"role": "user", "content": prompt[:6000]},
+            {"role": "assistant", "content": answer},
+        ])
+        CHAT_HISTORY[history_key] = history[-MAX_HISTORY_MESSAGES:]
+        return answer[:1900]
     system_prompt = (
         "Ти дружній Discord-бот Grox Builder. Відповідай мовою користувача, коротко й зрозуміло. "
         "КРИТИЧНО: не вигадуй команд, функцій, інтеграцій або доступу до актуальних даних. "
