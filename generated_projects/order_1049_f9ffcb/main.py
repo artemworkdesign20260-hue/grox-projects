@@ -23,6 +23,8 @@ logging.basicConfig(
 intents = discord.Intents.default()
 # Потрібно ввімкнути Message Content Intent у Discord Developer Portal.
 intents.message_content = True
+# Дозволяє боту отримувати приватні повідомлення (DM).
+intents.dm_messages = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
