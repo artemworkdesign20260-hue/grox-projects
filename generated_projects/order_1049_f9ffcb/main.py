@@ -324,6 +324,11 @@ async def help_cmd(interaction: Interaction) -> None:
 @app_commands.guild_only()
 @app_commands.describe(count="Кількість повідомлень (1‑100)")
 async def clear(interaction: Interaction, count: int) -> None:
+    if not isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
+        await interaction.response.send_message(
+            "❌ Ця команда працює лише в текстових каналах або гілках.", ephemeral=True
+        )
+        return
     if not interaction.user.guild_permissions.manage_messages:
         await interaction.response.send_message(
             "❌ У вас немає прав `Manage Messages`.", ephemeral=True
@@ -478,8 +483,12 @@ async def poll(interaction: Interaction, question: str) -> None:
     try:
         await message.add_reaction("✅")
         await message.add_reaction("❌")
-    except discord.HTTPException as e:
-        logging.error(f"Не вдалося додати реакції до опитування: {e}")
+    except discord.HTTPException:
+        logging.exception("Не вдалося додати реакції до опитування")
+        await interaction.followup.send(
+            "⚠️ Опитування створено, але реакції не додалися. Перевір права бота на додавання реакцій.",
+            ephemeral=True,
+        )
 
 
 # ---------- Запуск ----------
