@@ -197,6 +197,49 @@ async def on_message(message: discord.Message) -> None:
         await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
 
 
+# ---------- Діагностика Discord interactions ----------
+@bot.event
+async def on_interaction(interaction: discord.Interaction) -> None:
+    """Фіксує факт отримання кожної взаємодії від Discord."""
+    data = interaction.data if isinstance(interaction.data, dict) else {}
+    command_name = data.get("name", "unknown")
+    logging.info(
+        "Отримано Discord interaction: type=%s id=%s command=%s guild_id=%s user_id=%s",
+        interaction.type,
+        interaction.id,
+        command_name,
+        interaction.guild_id,
+        interaction.user.id,
+    )
+
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction,
+    error: app_commands.AppCommandError,
+) -> None:
+    """Не залишає slash-команди без відповіді при помилці виконання."""
+    command_name = (
+        interaction.command.qualified_name
+        if interaction.command is not None
+        else "unknown"
+    )
+    logging.error(
+        "Помилка slash-команди: command=%s error_type=%s",
+        command_name,
+        type(error).__name__,
+        exc_info=(type(error), error, error.__traceback__),
+    )
+    message = "Під час виконання команди сталася помилка. Подробиці записано в журнал."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        logging.exception("Не вдалося надіслати повідомлення про помилку slash-команди")
+
+
 # ---------- Команди ----------
 @bot.tree.command(name="ping", description="Показує затримку бота та статус роботи.")
 async def ping(interaction: Interaction) -> None:
