@@ -32,6 +32,18 @@ bot = commands.Bot(
     allowed_mentions=discord.AllowedMentions.none(),
 )
 
+# Явно дозволяємо глобальні slash-команди в серверах і DM з ботом.
+# Особисті приватні канали (user-installed apps) залишаємо вимкненими.
+bot.tree.allowed_contexts = app_commands.AppCommandContext(
+    guild=True,
+    dm_channel=True,
+    private_channel=False,
+)
+bot.tree.allowed_installs = app_commands.AppInstallationType(
+    guild=True,
+    user=False,
+)
+
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
 MAX_HISTORY_MESSAGES = 12
@@ -306,18 +318,22 @@ async def on_app_command_error(
 # ---------- Команди ----------
 @bot.tree.command(name="ping", description="Показує затримку бота та статус роботи.")
 async def ping(interaction: Interaction) -> None:
+    logging.info("Початок /ping: interaction_id=%s guild_id=%s", interaction.id, interaction.guild_id)
     latency_ms = round(bot.latency * 1000, 2)
     await interaction.response.send_message(
         f"Pong! Затримка: {latency_ms} ms. Ready: {discord_ready}"
     )
+    logging.info("Команду /ping успішно виконано: interaction_id=%s", interaction.id)
 
 
 @bot.tree.command(name="help", description="Список усіх доступних команд.")
 async def help_cmd(interaction: Interaction) -> None:
+    logging.info("Початок /help: interaction_id=%s guild_id=%s", interaction.id, interaction.guild_id)
     embed = discord.Embed(title="Доступні команди", color=discord.Color.blue())
     for cmd in bot.tree.get_commands():
         embed.add_field(name=f"/{cmd.name}", value=cmd.description or "—", inline=False)
     await interaction.response.send_message(embed=embed)
+    logging.info("Команду /help успішно виконано: interaction_id=%s", interaction.id)
 
 
 @bot.tree.command(name="clear", description="Видаляє вказану кількість останніх повідомлень.")
