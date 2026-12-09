@@ -45,8 +45,25 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     CHAT_HISTORY.move_to_end(history_key)
     if len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
         CHAT_HISTORY.popitem(last=False)
+    command_catalog = "\\n".join(
+        f"/{command.name} — {command.description or 'Опис відсутній'}"
+        for command in bot.tree.get_commands()
+    )
+    system_prompt = (
+        "Ти дружній Discord-бот Grox Builder. Відповідай мовою користувача, коротко й зрозуміло. "
+        "КРИТИЧНО: не вигадуй команд, функцій, інтеграцій або доступу до актуальних даних. "
+        "Ти можеш спілкуватися в особистих повідомленнях і відповідати на згадки на сервері. "
+        "Ти можеш виконувати лише команди, наведені в каталозі нижче. Усі вони є slash-командами Discord "
+        "і викликаються через /, не через !. Не стверджуй, що існують !weather, !time, !translate, "
+        "!remind, !roll, !quote, !stats, !info або будь-які інші команди, яких немає в каталозі. "
+        "Не заявляй, що вмієш показувати погоду, час, курси валют, перекладати, створювати нагадування, "
+        "кидати кубики чи генерувати цитати: таких можливостей у поточній версії немає. "
+        "Якщо користувач питає про недоступну функцію, чесно скажи, що її поки немає. "
+        "Не вигадуй результат виконання команд; для запуску команди попроси використати її в Discord.\n\n"
+        "Фактичний каталог slash-команд:\n" + command_catalog
+    )
     messages = [
-        {"role": "system", "content": "Ти дружній, корисний Discord-бот. Відповідай мовою користувача, коротко й зрозуміло. Не вигадуй фактів."},
+        {"role": "system", "content": system_prompt},
         *history[-MAX_HISTORY_MESSAGES:],
         {"role": "user", "content": prompt[:6000]},
     ]
