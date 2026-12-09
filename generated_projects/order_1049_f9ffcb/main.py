@@ -29,7 +29,7 @@ CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
 MAX_HISTORY_MESSAGES = 12
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
@@ -425,6 +425,7 @@ async def main() -> None:
     token = os.getenv("DISCORD_TOKEN")
     if not token:
         raise RuntimeError("DISCORD_TOKEN is required")
+    logging.info("Groq model: %s", GROQ_MODEL)
     await start_health_server()
     await bot.start(token, reconnect=True)
 
