@@ -211,6 +211,9 @@ async def on_interaction(interaction: discord.Interaction) -> None:
         interaction.guild_id,
         interaction.user.id,
     )
+    # Overriding Bot.on_interaction disables discord.py's automatic
+    # application-command dispatch unless the command tree is called here.
+    await bot.tree._from_interaction(interaction)
 
 
 @bot.tree.error
