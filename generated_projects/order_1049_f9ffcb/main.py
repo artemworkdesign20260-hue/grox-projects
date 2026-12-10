@@ -416,6 +416,7 @@ async def help_cmd(interaction: Interaction) -> None:
 @app_commands.guild_only()
 @app_commands.describe(count="Кількість повідомлень (1‑100)")
 async def clear(interaction: Interaction, count: int) -> None:
+    await interaction.response.defer(ephemeral=True)
     if not isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
         await interaction.response.send_message(
             "❌ Ця команда працює лише в текстових каналах або гілках.", ephemeral=True
@@ -447,7 +448,6 @@ async def clear(interaction: Interaction, count: int) -> None:
             ephemeral=True,
         )
         return
-    await interaction.response.defer(ephemeral=True)
     try:
         try:
             deleted = await interaction.channel.purge(limit=count, bulk=True)
@@ -470,6 +470,7 @@ async def clear(interaction: Interaction, count: int) -> None:
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def kick(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
+    await interaction.response.defer()
     if len(reason) > 450:
         await interaction.response.send_message("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
@@ -517,6 +518,7 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
+    await interaction.response.defer()
     if len(reason) > 450:
         await interaction.response.send_message("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
@@ -564,6 +566,7 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
 @app_commands.guild_only()
 @app_commands.describe(user_id="ID користувача")
 async def unban(interaction: Interaction, user_id: str) -> None:
+    await interaction.response.defer()
     if not (
         user_id.isascii()
         and user_id.isdigit()
@@ -584,7 +587,6 @@ async def unban(interaction: Interaction, user_id: str) -> None:
             "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
-    await interaction.response.defer(ephemeral=True)
     try:
         ban_entry = await interaction.guild.fetch_ban(discord.Object(id=int(user_id)))
         await interaction.guild.unban(ban_entry.user)
