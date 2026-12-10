@@ -481,7 +481,16 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
 @bot.tree.command(name="unban", description="Зняти бан за ID користувача.")
 @app_commands.guild_only()
 @app_commands.describe(user_id="ID користувача")
-async def unban(interaction: Interaction, user_id: int) -> None:
+async def unban(interaction: Interaction, user_id: str) -> None:
+    if not (
+        user_id.isascii()
+        and user_id.isdigit()
+        and 17 <= len(user_id) <= 20
+    ):
+        await interaction.response.send_message(
+            "❌ Введи коректний Discord ID: від 17 до 20 цифр.", ephemeral=True
+        )
+        return
     if not interaction.user.guild_permissions.ban_members:
         await interaction.response.send_message(
             "❌ У вас немає прав `Ban Members`.", ephemeral=True
@@ -496,7 +505,7 @@ async def unban(interaction: Interaction, user_id: int) -> None:
     await interaction.response.defer()
     try:
         async for ban_entry in interaction.guild.bans():
-            if ban_entry.user.id == user_id:
+            if str(ban_entry.user.id) == user_id:
                 await interaction.guild.unban(ban_entry.user)
                 await interaction.followup.send(
                     f"✅ Бан знято у користувача {ban_entry.user} (ID: {user_id})"
