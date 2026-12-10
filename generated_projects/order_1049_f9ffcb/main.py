@@ -516,8 +516,13 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 @bot.tree.command(name="ban", description="Забанити користувача.")
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
-async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
+async def ban(interaction: Interaction, member: discord.Member | None = None, reason: str = "Немає") -> None:
     await interaction.response.defer()
+    if member is None:
+        await interaction.followup.send(
+            "❌ Спочатку вибери учасника в полі `member`. Бан не виконано.", ephemeral=True
+        )
+        return
     if len(reason) > 450:
         await interaction.followup.send("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
