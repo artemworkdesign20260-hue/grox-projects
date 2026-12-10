@@ -355,9 +355,20 @@ async def clear(interaction: Interaction, count: int) -> None:
             "❌ Кількість повинна бути в діапазоні 1‑100.", ephemeral=True
         )
         return
+    bot_member = interaction.guild.me
+    if bot_member is None or not interaction.channel.permissions_for(bot_member).manage_messages:
+        await interaction.response.send_message(
+            "❌ Боту бракує права `Manage Messages` у цьому каналі.", ephemeral=True
+        )
+        return
     await interaction.response.defer(ephemeral=True)
     try:
-        deleted = await interaction.channel.purge(limit=count)
+        try:
+            deleted = await interaction.channel.purge(limit=count, bulk=True)
+        except discord.HTTPException:
+            # Масове видалення не підтримує повідомлення старші за 14 днів.
+            # Повторюємо видалення по одному, щоб не залишати команду без відповіді.
+            deleted = await interaction.channel.purge(limit=count, bulk=False)
         await interaction.followup.send(f"✅ Видалено {len(deleted)} повідомлень.", ephemeral=True)
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав видаляти повідомлення.", ephemeral=True)
@@ -372,9 +383,31 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
     if len(reason) > 450:
         await interaction.response.send_message("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
+    guild = interaction.guild
     if not interaction.user.guild_permissions.kick_members:
         await interaction.response.send_message(
             "❌ У вас немає прав `Kick Members`.", ephemeral=True
+        )
+        return
+    bot_member = guild.me
+    if bot_member is None or not bot_member.guild_permissions.kick_members:
+        await interaction.response.send_message(
+            "❌ Бот не має серверного права `Kick Members`.", ephemeral=True
+        )
+        return
+    if member.id in (guild.owner_id, bot.user.id):
+        await interaction.response.send_message(
+            "❌ Не можна вигнати власника сервера або самого бота.", ephemeral=True
+        )
+        return
+    if member.top_role >= bot_member.top_role:
+        await interaction.response.send_message(
+            "❌ Роль бота має бути вища за роль цього користувача.", ephemeral=True
+        )
+        return
+    if interaction.user.id != guild.owner_id and member.top_role >= interaction.user.top_role:
+        await interaction.response.send_message(
+            "❌ Ваша найвища роль має бути вища за роль цього користувача.", ephemeral=True
         )
         return
     await interaction.response.defer()
@@ -396,9 +429,31 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
     if len(reason) > 450:
         await interaction.response.send_message("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
+    guild = interaction.guild
     if not interaction.user.guild_permissions.ban_members:
         await interaction.response.send_message(
             "❌ У вас немає прав `Ban Members`.", ephemeral=True
+        )
+        return
+    bot_member = guild.me
+    if bot_member is None or not bot_member.guild_permissions.ban_members:
+        await interaction.response.send_message(
+            "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
+        )
+        return
+    if member.id in (guild.owner_id, bot.user.id):
+        await interaction.response.send_message(
+            "❌ Не можна забанити власника сервера або самого бота.", ephemeral=True
+        )
+        return
+    if member.top_role >= bot_member.top_role:
+        await interaction.response.send_message(
+            "❌ Роль бота має бути вища за роль цього користувача.", ephemeral=True
+        )
+        return
+    if interaction.user.id != guild.owner_id and member.top_role >= interaction.user.top_role:
+        await interaction.response.send_message(
+            "❌ Ваша найвища роль має бути вища за роль цього користувача.", ephemeral=True
         )
         return
     await interaction.response.defer()
@@ -420,6 +475,12 @@ async def unban(interaction: Interaction, user_id: int) -> None:
     if not interaction.user.guild_permissions.ban_members:
         await interaction.response.send_message(
             "❌ У вас немає прав `Ban Members`.", ephemeral=True
+        )
+        return
+    bot_member = interaction.guild.me
+    if bot_member is None or not bot_member.guild_permissions.ban_members:
+        await interaction.response.send_message(
+            "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
     await interaction.response.defer()
