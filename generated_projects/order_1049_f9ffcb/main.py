@@ -47,6 +47,8 @@ bot.tree.allowed_installs = app_commands.AppInstallationType(
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
 MAX_HISTORY_MESSAGES = 12
+# Fixed striped locks serialize updates to the same conversation without an unbounded lock map.
+CHAT_LOCKS = [asyncio.Lock() for _ in range(32)]
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -288,8 +290,11 @@ async def on_message(message: discord.Message) -> None:
     if not prompt:
         prompt = "Привіт! Коротко розкажи, чим можеш допомогти."
     try:
-        async with message.channel.typing():
-            answer = await generate_chat_reply(message, prompt)
+        history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
+        conversation_lock = CHAT_LOCKS[hash(history_key) % len(CHAT_LOCKS)]
+        async with conversation_lock:
+            async with message.channel.typing():
+                answer = await generate_chat_reply(message, prompt)
         await message.reply(answer, mention_author=False)
     except Exception:
         logging.exception("Помилка під час генерації відповіді в чаті")
