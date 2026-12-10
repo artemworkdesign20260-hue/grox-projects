@@ -356,9 +356,19 @@ async def clear(interaction: Interaction, count: int) -> None:
         )
         return
     bot_member = interaction.guild.me
-    if bot_member is None or not interaction.channel.permissions_for(bot_member).manage_messages:
+    channel_permissions = (
+        interaction.channel.permissions_for(bot_member)
+        if bot_member is not None
+        else None
+    )
+    if (
+        channel_permissions is None
+        or not channel_permissions.manage_messages
+        or not channel_permissions.read_message_history
+    ):
         await interaction.response.send_message(
-            "❌ Боту бракує права `Manage Messages` у цьому каналі.", ephemeral=True
+            "❌ Боту потрібні права `Manage Messages` і `Read Message History` у цьому каналі.",
+            ephemeral=True,
         )
         return
     await interaction.response.defer(ephemeral=True)
@@ -542,7 +552,7 @@ async def serverinfo(interaction: Interaction) -> None:
 
 @bot.tree.command(name="avatar", description="Показати аватар користувача.")
 @app_commands.describe(member="Користувач (за замовчуванням – ви)")
-async def avatar(interaction: Interaction, member: discord.Member = None) -> None:
+async def avatar(interaction: Interaction, member: discord.User = None) -> None:
     member = member or interaction.user
     embed = discord.Embed(title=f"Аватар {member.display_name}", color=discord.Color.orange())
     embed.set_image(url=member.display_avatar.url)
