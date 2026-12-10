@@ -46,11 +46,21 @@ bot.tree.allowed_installs = app_commands.AppInstallationType(
 
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
-MAX_HISTORY_MESSAGES = 12
+MAX_HISTORY_MESSAGES = 8
+MAX_HISTORY_CHARS = 8000
+MAX_MESSAGE_CHARS = 2500
 # Fixed striped locks serialize updates to the same conversation without an unbounded lock map.
 CHAT_LOCKS = [asyncio.Lock() for _ in range(32)]
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+
+
+def trim_chat_history(history: list[dict[str, str]]) -> None:
+    """Keep recent context within a safe character/token budget."""
+    if len(history) > MAX_HISTORY_MESSAGES:
+        del history[:-MAX_HISTORY_MESSAGES]
+    while history and sum(len(item.get("content", "")) for item in history) > MAX_HISTORY_CHARS:
+        history.pop(0)
 
 
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
@@ -89,10 +99,10 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
             + "\n\nДля /clear, /kick, /ban та /unban потрібні відповідні права на сервері."
         )
         history.extend([
-            {"role": "user", "content": prompt[:6000]},
+            {"role": "user", "content": prompt[:MAX_MESSAGE_CHARS]},
             {"role": "assistant", "content": answer},
         ])
-        CHAT_HISTORY[history_key] = history[-MAX_HISTORY_MESSAGES:]
+        trim_chat_history(history)
         return answer[:1900]
     if not api_key:
         return "Я можу відповідати на команди, але розмовний ШІ ще не налаштований: потрібно додати GROQ_API_KEY у налаштування Render."
@@ -112,7 +122,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     messages = [
         {"role": "system", "content": system_prompt},
         *history[-MAX_HISTORY_MESSAGES:],
-        {"role": "user", "content": prompt[:6000]},
+        {"role": "user", "content": prompt[:MAX_MESSAGE_CHARS]},
     ]
     timeout = aiohttp.ClientTimeout(total=25, connect=8)
     request_payload = {"model": GROQ_MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 700}
@@ -153,8 +163,8 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
         raise RuntimeError("Groq returned an invalid response") from error
     if not answer:
         raise RuntimeError("Groq returned an empty answer")
-    history.extend([{"role": "user", "content": prompt[:6000]}, {"role": "assistant", "content": answer}])
-    CHAT_HISTORY[history_key] = history[-MAX_HISTORY_MESSAGES:]
+    history.extend([{"role": "user", "content": prompt[:MAX_MESSAGE_CHARS]}, {"role": "assistant", "content": answer}])
+    trim_chat_history(history)
     return answer[:1900]
 
 
