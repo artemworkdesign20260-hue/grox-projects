@@ -240,6 +240,10 @@ async def on_guild_join(guild: discord.Guild) -> None:
 async def on_ready() -> None:
     """Подія, що спрацьовує коли бот підключився до Discord."""
     global discord_ready, commands_synced
+    userinfo_command = bot.tree.get_command("userinfo")
+    if userinfo_command is not None:
+        for parameter in userinfo_command.parameters:
+            logging.info("Перевірка параметра /userinfo.%s: required=%s", parameter.name, parameter.required)
     if not commands_synced:
         synced_total = 0
         for attempt in range(1, 4):
@@ -600,7 +604,7 @@ async def unban(interaction: Interaction, user_id: str) -> None:
 @bot.tree.command(name="userinfo", description="Інформація про користувача.")
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач")
-async def userinfo(interaction: Interaction, member: discord.Member = None) -> None:
+async def userinfo(interaction: Interaction, member: discord.Member | None = None) -> None:
     member = member or interaction.user
     embed = discord.Embed(title="Інформація про користувача", color=discord.Color.green())
     embed.set_thumbnail(url=member.display_avatar.url)
