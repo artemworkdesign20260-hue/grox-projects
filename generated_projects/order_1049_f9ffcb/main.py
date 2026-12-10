@@ -605,22 +605,32 @@ async def unban(interaction: Interaction, user_id: str) -> None:
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач")
 async def userinfo(interaction: Interaction, member: discord.Member | None = None) -> None:
-    member = member or interaction.user
+    # Підтверджуємо interaction негайно, щоб Discord не показував
+    # «Програма не відповідає», поки готується відповідь.
+    await interaction.response.defer()
+    logging.info(
+        "Початок /userinfo: interaction_id=%s target_member_id=%s",
+        interaction.id,
+        member.id if member is not None else interaction.user.id,
+    )
+    target = member or interaction.user
     embed = discord.Embed(title="Інформація про користувача", color=discord.Color.green())
-    embed.set_thumbnail(url=member.display_avatar.url)
-    embed.add_field(name="ID", value=str(member.id), inline=False)
-    embed.add_field(name="Ім'я", value=member.display_name, inline=False)
-    embed.add_field(name="Акаунт створено", value=member.created_at.strftime("%Y-%m-%d %H:%M:%S"), inline=False)
-    roles = ", ".join([r.mention for r in member.roles if r.name != "@everyone"])
+    embed.set_thumbnail(url=target.display_avatar.url)
+    embed.add_field(name="ID", value=str(target.id), inline=False)
+    embed.add_field(name="Ім'я", value=target.display_name, inline=False)
+    embed.add_field(name="Акаунт створено", value=target.created_at.strftime("%Y-%m-%d %H:%M:%S"), inline=False)
+    roles = ", ".join(role.mention for role in getattr(target, "roles", []) if role.name != "@everyone")
     if len(roles) > 1024:
         roles = roles[:1021] + "..."
     embed.add_field(name="Ролі", value=roles or "Немає", inline=False)
+    joined_at = getattr(target, "joined_at", None)
     embed.add_field(
         name="Приєднався",
-        value=member.joined_at.strftime("%Y-%m-%d %H:%M:%S") if member.joined_at else "Н/Д",
+        value=joined_at.strftime("%Y-%m-%d %H:%M:%S") if joined_at else "Н/Д",
         inline=False,
     )
-    await interaction.response.send_message(embed=embed)
+    await interaction.followup.send(embed=embed)
+    logging.info("Команду /userinfo успішно виконано: interaction_id=%s", interaction.id)
 
 
 @bot.tree.command(name="serverinfo", description="Інформація про сервер.")
