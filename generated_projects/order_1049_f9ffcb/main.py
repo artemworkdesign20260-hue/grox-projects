@@ -471,7 +471,6 @@ async def clear(interaction: Interaction, count: int) -> None:
 @app_commands.describe(member="Користувач", reason="Причина")
 async def kick(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
     await interaction.response.defer()
-    await interaction.response.defer()
     if len(reason) > 450:
         await interaction.followup.send("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
@@ -502,7 +501,6 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
             "❌ Ваша найвища роль має бути вища за роль цього користувача.", ephemeral=True
         )
         return
-    await interaction.response.defer()
     try:
         await member.kick(reason=reason)
         await interaction.followup.send(
@@ -519,7 +517,6 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач", reason="Причина")
 async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
-    await interaction.response.defer()
     await interaction.response.defer()
     if len(reason) > 450:
         await interaction.followup.send("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
@@ -551,7 +548,6 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
             "❌ Ваша найвища роль має бути вища за роль цього користувача.", ephemeral=True
         )
         return
-    await interaction.response.defer()
     try:
         await member.ban(reason=reason)
         await interaction.followup.send(
@@ -568,7 +564,6 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
 @app_commands.guild_only()
 @app_commands.describe(user_id="ID користувача")
 async def unban(interaction: Interaction, user_id: str) -> None:
-    await interaction.response.defer()
     await interaction.response.defer()
     if not (
         user_id.isascii()
