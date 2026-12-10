@@ -515,14 +515,9 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 
 @bot.tree.command(name="ban", description="Забанити користувача.")
 @app_commands.guild_only()
-@app_commands.describe(member="Користувач", reason="Причина")
-async def ban(interaction: Interaction, member: discord.Member | None = None, reason: str = "Немає") -> None:
+@app_commands.describe(target="Користувач для бану", reason="Причина")
+async def ban(interaction: Interaction, target: discord.Member, reason: str = "Немає") -> None:
     await interaction.response.defer()
-    if member is None:
-        await interaction.followup.send(
-            "❌ Спочатку вибери учасника в полі `member`. Бан не виконано.", ephemeral=True
-        )
-        return
     if len(reason) > 450:
         await interaction.followup.send("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
@@ -538,12 +533,12 @@ async def ban(interaction: Interaction, member: discord.Member | None = None, re
             "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
-    if member.id in (guild.owner_id, bot.user.id, interaction.user.id):
+    if target.id in (guild.owner_id, bot.user.id, interaction.user.id):
         await interaction.followup.send(
             "❌ Не можна забанити власника сервера, самого бота або себе.", ephemeral=True
         )
         return
-    if member.top_role >= bot_member.top_role:
+    if target.top_role >= bot_member.top_role:
         await interaction.followup.send(
             "❌ Роль бота має бути вища за роль цього користувача.", ephemeral=True
         )
@@ -554,9 +549,9 @@ async def ban(interaction: Interaction, member: discord.Member | None = None, re
         )
         return
     try:
-        await member.ban(reason=reason)
+        await target.ban(reason=reason)
         await interaction.followup.send(
-            f"✅ Користувач {member.mention} забанено. Причина: {reason}"
+            f"✅ Користувач {target.mention} забанено. Причина: {reason}"
         )
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав забанити цього користувача.")
