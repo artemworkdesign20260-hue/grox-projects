@@ -184,14 +184,30 @@ async def start_health_server() -> web.AppRunner:
 
 # ---------- Події ----------
 async def sync_guild_commands(guild: discord.Guild) -> int:
-    """Синхронізує команди для одного сервера."""
-    bot.tree.copy_global_to(guild=guild)
-    synced = await bot.tree.sync(guild=guild)
-    logging.info(
-        "Slash-команди синхронізовано для сервера %s (%s): %s команд",
-        guild.name, guild.id, len(synced)
-    )
-    return len(synced)
+    """Синхронізує команди для одного сервера з обмеженими повторами."""
+    for attempt in range(1, 4):
+        try:
+            bot.tree.copy_global_to(guild=guild)
+            synced = await bot.tree.sync(guild=guild)
+            logging.info(
+                "Slash-команди синхронізовано для сервера %s (%s): %s команд",
+                guild.name, guild.id, len(synced)
+            )
+            return len(synced)
+        except discord.HTTPException as error:
+            if getattr(error, "status", None) not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise
+            retry_after = getattr(error, "retry_after", 0)
+            try:
+                delay = min(15.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = float(2 ** (attempt - 1))
+            logging.warning(
+                "Тимчасова помилка синхронізації guild %s; повтор %s/3 через %.1fs",
+                guild.id, attempt + 1, delay,
+            )
+            await asyncio.sleep(delay)
+    raise RuntimeError("Не вдалося синхронізувати команди сервера після 3 спроб")
 
 
 @bot.event
@@ -215,21 +231,35 @@ async def on_ready() -> None:
     """Подія, що спрацьовує коли бот підключився до Discord."""
     global discord_ready, commands_synced
     if not commands_synced:
-        try:
-            # Синхронізуємо команди безпосередньо з кожним сервером,
-            # щоб вони з'являлися одразу, а не чекали глобального поширення.
-            synced_total = 0
-            for guild in bot.guilds:
-                synced_total += await sync_guild_commands(guild)
-            # Зберігаємо також глобальну синхронізацію для інших серверів.
-            await bot.tree.sync()
-            commands_synced = True
-            logging.info(
-                "Синхронізацію завершено. Серверів: %s; локально синхронізовано команд: %s",
-                len(bot.guilds), synced_total
-            )
-        except Exception:
-            logging.exception("Не вдалося синхронізувати slash-команди")
+        synced_total = 0
+        for attempt in range(1, 4):
+            try:
+                # Синхронізуємо команди безпосередньо з кожним сервером,
+                # щоб вони з'являлися одразу, а не чекали глобального поширення.
+                synced_total = 0
+                for guild in bot.guilds:
+                    synced_total += await sync_guild_commands(guild)
+                await bot.tree.sync()
+                commands_synced = True
+                logging.info(
+                    "Синхронізацію завершено. Серверів: %s; локально синхронізовано команд: %s",
+                    len(bot.guilds), synced_total
+                )
+                break
+            except discord.HTTPException as error:
+                if getattr(error, "status", None) not in (429, 500, 502, 503, 504) or attempt == 3:
+                    logging.exception("Не вдалося синхронізувати slash-команди")
+                    return
+                delay = float(2 ** (attempt - 1))
+                logging.warning(
+                    "Тимчасова помилка глобальної синхронізації; повтор %s/3 через %.1fs",
+                    attempt + 1, delay,
+                )
+                await asyncio.sleep(delay)
+            except Exception:
+                logging.exception("Не вдалося синхронізувати slash-команди")
+                return
+        if not commands_synced:
             return
     discord_ready = True
     logging.info(f"Бот готовий: {bot.user} (ID: {bot.user.id})")
