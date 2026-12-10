@@ -665,20 +665,45 @@ async def avatar(interaction: Interaction, member: discord.User = None) -> None:
 @bot.tree.command(name="poll", description="Створити опитування.")
 @app_commands.describe(question="Питання для опитування")
 async def poll(interaction: Interaction, question: str) -> None:
-    if len(question) > 1900:
-        await interaction.response.send_message("❌ Питання має бути не довшим за 1900 символів.", ephemeral=True)
+    question = question.strip()
+    if not question:
+        await interaction.response.send_message(
+            "❌ Введи текст питання для опитування.",
+            ephemeral=True,
+        )
         return
-    await interaction.response.send_message(f"📊 **Опитування:** {question}")
-    message = await interaction.original_response()
+    if len(question) > 1900:
+        await interaction.response.send_message(
+            "❌ Питання має бути не довшим за 1900 символів.",
+            ephemeral=True,
+        )
+        return
+
+    # Підтверджуємо взаємодію одразу, щоб Discord не показував
+    # «Програма не відповідає» під час створення опитування.
+    await interaction.response.defer()
+
+    try:
+        message = await interaction.followup.send(
+            f"📊 **Опитування:** {question}",
+            wait=True,
+        )
+    except discord.HTTPException:
+        logging.exception("Не вдалося надіслати повідомлення опитування")
+        return
+
     try:
         await message.add_reaction("✅")
         await message.add_reaction("❌")
     except discord.HTTPException:
-        logging.exception("Не вдалося додати реакції до опитування")
-        await interaction.followup.send(
-            "⚠️ Опитування створено, але реакції не додалися. Перевір права бота на додавання реакцій.",
-            ephemeral=True,
-        )
+        logging.exception("Опитування створено, але не вдалося додати реакції")
+        try:
+            await interaction.followup.send(
+                "⚠️ Опитування створено, але реакції не додалися. Перевір право бота «Додавати реакції».",
+                ephemeral=True,
+            )
+        except discord.HTTPException:
+            logging.exception("Не вдалося повідомити про помилку додавання реакцій")
 
 
 # ---------- Запуск ----------
