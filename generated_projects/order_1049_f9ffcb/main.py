@@ -600,7 +600,8 @@ async def unban(interaction: Interaction, user_id: str) -> None:
 @bot.tree.command(name="userinfo", description="Інформація про користувача.")
 @app_commands.guild_only()
 @app_commands.describe(member="Користувач")
-async def userinfo(interaction: Interaction, member: discord.Member) -> None:
+async def userinfo(interaction: Interaction, member: discord.Member = None) -> None:
+    member = member or interaction.user
     embed = discord.Embed(title="Інформація про користувача", color=discord.Color.green())
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.add_field(name="ID", value=str(member.id), inline=False)
