@@ -543,7 +543,7 @@ async def ban(interaction: Interaction, target: discord.Member, reason: str = "�
             "❌ Роль бота має бути вища за роль цього користувача.", ephemeral=True
         )
         return
-    if interaction.user.id != guild.owner_id and member.top_role >= interaction.user.top_role:
+    if interaction.user.id != guild.owner_id and target.top_role >= interaction.user.top_role:
         await interaction.followup.send(
             "❌ Ваша найвища роль має бути вища за роль цього користувача.", ephemeral=True
         )
