@@ -34,18 +34,38 @@ async def ping(interaction: discord.Interaction):
 @bot.event
 async def on_ready():
     global discord_ready
+    discord_ready = False
     await tree.sync()
     discord_ready = True
-    print(f"Logged in as {bot.user} (ID: {bot.id})")
-    print("Slash commands synced.")
-    print("Discord ready flag set to True for health endpoint.")
+    bot_id = bot.user.id if bot.user else None
+    print(f"Logged in as {bot.user} (ID: {bot_id})")
+    print("Slash commands synced; Discord is ready.")
+
+
+@bot.event
+async def on_disconnect():
+    global discord_ready
+    discord_ready = False
+    print("Discord Gateway disconnected; readiness reset.")
+
+
+@bot.event
+async def on_resumed():
+    global discord_ready
+    discord_ready = True
+    print("Discord Gateway session resumed; readiness restored.")
 
 
 # ---------- Health HTTP Server ----------
 async def health(request):
     """Return simple health JSON."""
     return web.json_response(
-        {"status": "ok", "discord_ready": discord_ready}
+        {
+            "status": "ok",
+            "discord_ready": discord_ready,
+            "bot_id": bot.user.id if bot.user else None,
+            "guild_count": len(bot.guilds),
+        }
     )
 
 
@@ -59,17 +79,17 @@ async def start_web():
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
     print(f"Health endpoint listening on http://0.0.0.0:{PORT}/")
+    return runner
 
 
 # ---------- Main entry ----------
 async def main():
-    # Run both bot and web server concurrently
-    bot_task = asyncio.create_task(bot.start(TOKEN))
-    web_task = asyncio.create_task(start_web())
-
-    # Wait for both (bot_task runs until bot disconnects,
-    # web_task runs forever after the site is started)
-    await asyncio.gather(bot_task, web_task)
+    # Start health first, then run the Gateway; always clean up HTTP on exit.
+    runner = await start_web()
+    try:
+        await bot.start(TOKEN)
+    finally:
+        await runner.cleanup()
 
 
 if __name__ == "__main__":
