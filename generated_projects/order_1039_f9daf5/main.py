@@ -38,14 +38,32 @@ async def ping(interaction: discord.Interaction):
 async def on_ready():
     """Подія, що спрацьовує після підключення до Discord."""
     global discord_ready
-    discord_ready = True
+    discord_ready = False
     logger.info(f"Logged in as {client.user} (ID: {client.user.id})")
-    # Sync commands with Discord (required for slash commands)
+    # Mark ready only after Discord accepts the command sync.
     try:
         await tree.sync()
-        logger.info("Slash commands synced successfully.")
-    except Exception as e:
-        logger.error(f"Failed to sync slash commands: {e}")
+    except Exception:
+        logger.exception("Failed to sync slash commands; bot remains not ready.")
+        return
+    discord_ready = True
+    logger.info("Slash commands synced successfully.")
+
+
+@client.event
+async def on_disconnect():
+    """Never report readiness while the Gateway is disconnected."""
+    global discord_ready
+    discord_ready = False
+    logger.warning("Discord Gateway disconnected.")
+
+
+@client.event
+async def on_resumed():
+    """Restore readiness after Discord successfully resumes the session."""
+    global discord_ready
+    discord_ready = True
+    logger.info("Discord Gateway session resumed.")
 
 
 # ----------------------------------------------------------------------
@@ -54,7 +72,12 @@ async def on_ready():
 async def health_handler(request):
     """Health‑check endpoint, повертає статус бота."""
     return web.json_response(
-        {"status": "ok", "discord_ready": discord_ready}
+        {
+            "status": "ok",
+            "discord_ready": discord_ready,
+            "bot_id": client.user.id if client.user else None,
+            "guild_count": len(client.guilds),
+        }
     )
 
 
