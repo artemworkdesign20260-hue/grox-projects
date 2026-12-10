@@ -112,20 +112,43 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
         *history[-MAX_HISTORY_MESSAGES:],
         {"role": "user", "content": prompt[:6000]},
     ]
-    timeout = aiohttp.ClientTimeout(total=35)
+    timeout = aiohttp.ClientTimeout(total=25, connect=8)
+    request_payload = {"model": GROQ_MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 700}
+    data = None
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(
-            GROQ_CHAT_URL,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={"model": GROQ_MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 700},
-        ) as response:
-            if response.status != 200:
-                detail = (await response.text())[:500]
-                logging.error("Groq chat API returned %s: %s", response.status, detail)
-                raise RuntimeError(f"Groq API HTTP {response.status}")
-            data = await response.json()
+        for attempt in range(1, 4):
+            try:
+                async with session.post(
+                    GROQ_CHAT_URL,
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=request_payload,
+                ) as response:
+                    if response.status == 200:
+                        data = await response.json()
+                        break
+                    detail = (await response.text())[:300]
+                    if response.status not in (429, 500, 502, 503, 504) or attempt == 3:
+                        logging.error("Groq chat API returned HTTP %s (attempt %s): %s", response.status, attempt, detail)
+                        raise RuntimeError(f"Groq API HTTP {response.status}")
+                    retry_after = response.headers.get("Retry-After", "")
+                    try:
+                        delay = min(8.0, max(1.0, float(retry_after)))
+                    except (TypeError, ValueError):
+                        delay = min(8.0, 2 ** (attempt - 1))
+                    logging.warning("Groq transient HTTP %s; retry %s/3 in %.1fs", response.status, attempt + 1, delay)
+                    await asyncio.sleep(delay)
+            except (aiohttp.ClientError, asyncio.TimeoutError):
+                if attempt == 3:
+                    raise
+                delay = min(8.0, 2 ** (attempt - 1))
+                logging.warning("Groq network timeout/error; retry %s/3 in %.1fs", attempt + 1, delay)
+                await asyncio.sleep(delay)
 
-    answer = data["choices"][0]["message"]["content"].strip()
+    try:
+        answer = data["choices"][0]["message"]["content"].strip()
+    except (TypeError, KeyError, IndexError, AttributeError) as error:
+        logging.error("Groq returned an unexpected response structure")
+        raise RuntimeError("Groq returned an invalid response") from error
     if not answer:
         raise RuntimeError("Groq returned an empty answer")
     history.extend([{"role": "user", "content": prompt[:6000]}, {"role": "assistant", "content": answer}])
@@ -245,7 +268,11 @@ async def on_message(message: discord.Message) -> None:
             referenced = message.reference.resolved
             if referenced is None:
                 referenced = await message.channel.fetch_message(message.reference.message_id)
-            is_reply_to_bot = referenced.author.id == bot.user.id if bot.user else False
+            is_reply_to_bot = (
+                bot.user is not None
+                and isinstance(referenced, discord.Message)
+                and referenced.author.id == bot.user.id
+            )
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             logging.debug("Не вдалося прочитати повідомлення, на яке відповіли.")
     logging.info(
@@ -375,15 +402,19 @@ async def clear(interaction: Interaction, count: int) -> None:
     try:
         try:
             deleted = await interaction.channel.purge(limit=count, bulk=True)
-        except discord.HTTPException:
-            # Масове видалення не підтримує повідомлення старші за 14 днів.
-            # Повторюємо видалення по одному, щоб не залишати команду без відповіді.
+        except discord.HTTPException as error:
+            if getattr(error, "code", None) != 50034:
+                raise
             deleted = await interaction.channel.purge(limit=count, bulk=False)
         await interaction.followup.send(f"✅ Видалено {len(deleted)} повідомлень.", ephemeral=True)
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав видаляти повідомлення.", ephemeral=True)
-    except discord.HTTPException as e:
-        await interaction.followup.send(f"❌ Помилка під час видалення: {e}", ephemeral=True)
+    except discord.HTTPException:
+        logging.exception("Discord API error while clearing messages")
+        await interaction.followup.send(
+            "❌ Discord не зміг видалити повідомлення. Перевір права та повтори спробу.",
+            ephemeral=True,
+        )
 
 
 @bot.tree.command(name="kick", description="Вигнати користувача з сервера.")
@@ -405,9 +436,9 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
             "❌ Бот не має серверного права `Kick Members`.", ephemeral=True
         )
         return
-    if member.id in (guild.owner_id, bot.user.id):
+    if member.id in (guild.owner_id, bot.user.id, interaction.user.id):
         await interaction.response.send_message(
-            "❌ Не можна вигнати власника сервера або самого бота.", ephemeral=True
+            "❌ Не можна вигнати власника сервера, самого бота або себе.", ephemeral=True
         )
         return
     if member.top_role >= bot_member.top_role:
@@ -428,8 +459,9 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
         )
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав кікнути цього користувача.")
-    except discord.HTTPException as e:
-        await interaction.followup.send(f"❌ Не вдалося кікнути: {e}")
+    except discord.HTTPException:
+        logging.exception("Discord API error while kicking member")
+        await interaction.followup.send("❌ Discord не зміг виконати кік. Спробуй ще раз.")
 
 
 @bot.tree.command(name="ban", description="Забанити користувача.")
@@ -451,9 +483,9 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
             "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
-    if member.id in (guild.owner_id, bot.user.id):
+    if member.id in (guild.owner_id, bot.user.id, interaction.user.id):
         await interaction.response.send_message(
-            "❌ Не можна забанити власника сервера або самого бота.", ephemeral=True
+            "❌ Не можна забанити власника сервера, самого бота або себе.", ephemeral=True
         )
         return
     if member.top_role >= bot_member.top_role:
@@ -474,8 +506,9 @@ async def ban(interaction: Interaction, member: discord.Member, reason: str = "�
         )
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав забанити цього користувача.")
-    except discord.HTTPException as e:
-        await interaction.followup.send(f"❌ Не вдалося забанити: {e}")
+    except discord.HTTPException:
+        logging.exception("Discord API error while banning member")
+        await interaction.followup.send("❌ Discord не зміг виконати бан. Спробуй ще раз.")
 
 
 @bot.tree.command(name="unban", description="Зняти бан за ID користувача.")
@@ -502,20 +535,21 @@ async def unban(interaction: Interaction, user_id: str) -> None:
             "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
-    await interaction.response.defer()
+    await interaction.response.defer(ephemeral=True)
     try:
-        async for ban_entry in interaction.guild.bans():
-            if str(ban_entry.user.id) == user_id:
-                await interaction.guild.unban(ban_entry.user)
-                await interaction.followup.send(
-                    f"✅ Бан знято у користувача {ban_entry.user} (ID: {user_id})"
-                )
-                return
-        await interaction.followup.send("❌ Користувач не знайдений у списку банів.")
+        ban_entry = await interaction.guild.fetch_ban(discord.Object(id=int(user_id)))
+        await interaction.guild.unban(ban_entry.user)
+        await interaction.followup.send(
+            f"✅ Бан знято у користувача {ban_entry.user} (ID: {user_id})",
+            ephemeral=True,
+        )
+    except discord.NotFound:
+        await interaction.followup.send("❌ Користувача з таким ID немає у списку банів.", ephemeral=True)
     except discord.Forbidden:
-        await interaction.followup.send("❌ Бот не має прав зняти бан.")
-    except discord.HTTPException as e:
-        await interaction.followup.send(f"❌ Не вдалося зняти бан: {e}")
+        await interaction.followup.send("❌ Бот не має прав зняти бан.", ephemeral=True)
+    except discord.HTTPException:
+        logging.exception("Discord API error while unbanning user")
+        await interaction.followup.send("❌ Discord не зміг зняти бан. Спробуй ще раз.", ephemeral=True)
 
 
 @bot.tree.command(name="userinfo", description="Інформація про користувача.")
