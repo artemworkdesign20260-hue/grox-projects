@@ -32,16 +32,53 @@ async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(f"Pong! Latency: {latency_ms} ms")
 
 
+async def sync_guild_commands(guild: discord.Guild) -> int:
+    """Copy this bot's commands to one guild and retry temporary Discord failures."""
+    tree.copy_global_to(guild=guild)
+    for attempt in range(3):
+        try:
+            synced = await tree.sync(guild=guild)
+            return len(synced)
+        except discord.HTTPException as error:
+            status = getattr(error, "status", None)
+            if status not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            retry_after = getattr(error, "retry_after", None)
+            delay = min(max(float(retry_after or (2 ** attempt)), 0.5), 30.0)
+            print(f"Temporary Discord sync error ({status}); retrying in {delay:.1f}s")
+            await asyncio.sleep(delay)
+        except (OSError, asyncio.TimeoutError):
+            if attempt == 2:
+                raise
+            await asyncio.sleep(2 ** attempt)
+    raise RuntimeError("Discord command synchronization failed after retries.")
+
+
 @bot.event
 async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
-    await tree.sync()
+    commands_synced = False
+    try:
+        synced_total = 0
+        for guild in bot.guilds:
+            synced_total += await sync_guild_commands(guild)
+    except Exception:
+        import traceback; traceback.print_exc()
+        return
     commands_synced = True
     discord_ready = True
     bot_id = bot.user.id if bot.user else None
-    print(f"Logged in as {bot.user} (ID: {bot_id})")
-    print("Slash commands synced; Discord is ready.")
+    print(f"Logged in as {bot.user} (ID: {bot_id}); synced {synced_total} guild commands.")
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild):
+    try:
+        count = await sync_guild_commands(guild)
+        print(f"Synced {count} commands for newly joined guild {guild.id}.")
+    except Exception:
+        import traceback; traceback.print_exc()
 
 
 @bot.event
