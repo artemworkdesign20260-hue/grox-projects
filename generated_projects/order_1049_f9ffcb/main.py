@@ -392,6 +392,15 @@ async def on_app_command_error(
             await interaction.followup.send(message, ephemeral=True)
         else:
             await interaction.response.send_message(message, ephemeral=True)
+    except discord.NotFound:
+        # Discord interaction may already have expired or become unknown.
+        # Do not retry the same invalid initial response and emit a second traceback.
+        logging.warning(
+            "Не вдалося відповісти на прострочену або невідому Discord interaction: "
+            "command=%s interaction_id=%s",
+            command_name,
+            interaction.id,
+        )
     except discord.HTTPException:
         logging.exception("Не вдалося надіслати повідомлення про помилку slash-команди")
 
