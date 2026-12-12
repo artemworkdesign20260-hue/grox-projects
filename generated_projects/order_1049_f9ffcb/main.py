@@ -147,7 +147,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
                         data = await response.json()
                         break
                     detail = (await response.text())[:300]
-                    if response.status not in (429, 500, 502, 503, 504) or attempt == 3:
+                    if response.status not in (408, 429, 500, 502, 503, 504) or attempt == 3:
                         logging.error("Groq chat API returned HTTP %s (attempt %s): %s", response.status, attempt, detail)
                         raise RuntimeError(f"Groq API HTTP {response.status}")
                     retry_after = response.headers.get("Retry-After", "")
@@ -213,7 +213,7 @@ async def sync_guild_commands(guild: discord.Guild) -> int:
             )
             return len(synced)
         except discord.HTTPException as error:
-            if getattr(error, "status", None) not in (429, 500, 502, 503, 504) or attempt == 3:
+            if getattr(error, "status", None) not in (408, 429, 500, 502, 503, 504) or attempt == 3:
                 raise
             retry_after = getattr(error, "retry_after", None)
             try:
@@ -274,7 +274,7 @@ async def on_guild_join(guild: discord.Guild) -> None:
             return
         except discord.HTTPException as error:
             status = getattr(error, "status", None)
-            if status not in (429, 500, 502, 503, 504):
+            if status not in (408, 429, 500, 502, 503, 504):
                 logging.exception(
                     "Постійна помилка синхронізації команд для сервера %s (%s)",
                     guild.name, guild.id
@@ -366,7 +366,7 @@ async def on_ready() -> None:
 
         except discord.HTTPException as error:
             status = getattr(error, "status", None)
-            if status not in (429, 500, 502, 503, 504):
+            if status not in (408, 429, 500, 502, 503, 504):
                 async with STATE_LOCK:
                     commands_synced = False
                     discord_ready = False
