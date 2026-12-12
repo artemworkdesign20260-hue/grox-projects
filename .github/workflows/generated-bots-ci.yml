@@ -61,6 +61,41 @@ jobs:
           if errors:
               raise SystemExit("\\n".join(errors))
           print(f"Validated {len(projects)} generated project(s).")
+
+          # Legacy bot readiness must be rebuilt from the current Gateway session.
+          # A stale set from a previous on_ready pass can otherwise report ready
+          # after only one guild has been synchronized.
+          for project in ("order_1036_5f93a8", "order_1039_f9daf5"):
+              source_path = root / project / "main.py"
+              tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+              on_ready = next(
+                  node for node in tree.body
+                  if isinstance(node, ast.AsyncFunctionDef) and node.name == "on_ready"
+              )
+              resets_guild_state = any(
+                  isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "clear"
+                  and isinstance(node.func.value, ast.Name)
+                  and node.func.value.id == "SYNCED_GUILD_IDS"
+                  for node in ast.walk(on_ready)
+              )
+              if not resets_guild_state:
+                  raise SystemExit(f"{source_path}: on_ready must clear stale SYNCED_GUILD_IDS")
+
+              sync_calls = [
+                  node for node in ast.walk(tree)
+                  if isinstance(node, ast.Call)
+                  and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "sync"
+                  and isinstance(node.func.value, ast.Name)
+                  and node.func.value.id == "tree"
+              ]
+              if not sync_calls or any(
+                  not any(keyword.arg == "guild" for keyword in call.keywords)
+                  for call in sync_calls
+              ):
+                  raise SystemExit(f"{source_path}: all command sync calls must be guild-scoped")
           PY
       - name: Compile all generated Python modules
         run: python -m compileall -q generated_projects
