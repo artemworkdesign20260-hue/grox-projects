@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 # Global flag indicating Discord connection status
 discord_ready: bool = False
+commands_synced = False
 
 # ----------------------------------------------------------------------
 # Discord Bot Setup
@@ -37,7 +38,7 @@ async def ping(interaction: discord.Interaction):
 @client.event
 async def on_ready():
     """Подія, що спрацьовує після підключення до Discord."""
-    global discord_ready
+    global discord_ready, commands_synced
     discord_ready = False
     logger.info(f"Logged in as {client.user} (ID: {client.user.id})")
     # Mark ready only after Discord accepts the command sync.
@@ -46,6 +47,7 @@ async def on_ready():
     except Exception:
         logger.exception("Failed to sync slash commands; bot remains not ready.")
         return
+    commands_synced = True
     discord_ready = True
     logger.info("Slash commands synced successfully.")
 
@@ -60,10 +62,10 @@ async def on_disconnect():
 
 @client.event
 async def on_resumed():
-    """Restore readiness after Discord successfully resumes the session."""
+    """Restore readiness only if initial command sync completed."""
     global discord_ready
-    discord_ready = True
-    logger.info("Discord Gateway session resumed.")
+    discord_ready = commands_synced
+    logger.info("Discord Gateway session resumed; commands_synced=%s", commands_synced)
 
 
 # ----------------------------------------------------------------------
