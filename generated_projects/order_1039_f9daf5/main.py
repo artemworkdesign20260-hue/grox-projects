@@ -130,8 +130,7 @@ async def start_health_server():
 async def main():
     token = os.getenv("DISCORD_TOKEN")
     if not token:
-        logger.error("Environment variable DISCORD_TOKEN is not set. Exiting.")
-        return
+        raise RuntimeError("Environment variable DISCORD_TOKEN is not set")
 
     # Start health server
     health_runner = await start_health_server()
