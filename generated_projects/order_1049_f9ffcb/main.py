@@ -289,10 +289,13 @@ async def on_disconnect() -> None:
 
 @bot.event
 async def on_resumed() -> None:
-    """Оновлює стан готовності після успішного відновлення сесії Discord."""
-    global discord_ready
-    discord_ready = True
-    logging.info("З'єднання з Discord успішно відновлено")
+    """Відновлює готовність лише якщо команди вже успішно синхронізовані."""
+    global discord_ready, commands_synced
+    discord_ready = commands_synced
+    logging.info(
+        "З'єднання з Discord відновлено; commands_synced=%s",
+        commands_synced,
+    )
 
 
 
@@ -713,8 +716,11 @@ async def main() -> None:
     if not token:
         raise RuntimeError("DISCORD_TOKEN is required")
     logging.info("Groq model: %s", GROQ_MODEL)
-    await start_health_server()
-    await bot.start(token, reconnect=True)
+    health_runner = await start_health_server()
+    try:
+        await bot.start(token, reconnect=True)
+    finally:
+        await health_runner.cleanup()
 
 
 if __name__ == "__main__":
