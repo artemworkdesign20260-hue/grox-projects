@@ -14,12 +14,13 @@ discord_ready = False
 commands_synced = False
 SYNCED_GUILD_IDS: set[int] = set()
 STATE_LOCK = asyncio.Lock()
-GUILD_SYNC_LOCKS: dict[int, asyncio.Lock] = {}
+# Fixed striped locks avoid an ever-growing per-guild lock dictionary.
+GUILD_SYNC_LOCKS = [asyncio.Lock() for _ in range(32)]
 
 
 def guild_sync_lock(guild_id: int) -> asyncio.Lock:
-    """Return the per-guild lock used to prevent duplicate concurrent syncs."""
-    return GUILD_SYNC_LOCKS.setdefault(guild_id, asyncio.Lock())
+    """Return a bounded lock stripe for this guild."""
+    return GUILD_SYNC_LOCKS[hash(guild_id) % len(GUILD_SYNC_LOCKS)]
 
 # Налаштування логування
 logging.basicConfig(
