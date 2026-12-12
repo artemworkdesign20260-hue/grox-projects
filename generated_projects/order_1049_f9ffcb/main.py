@@ -14,6 +14,8 @@ discord_ready = False
 commands_synced = False
 SYNCED_GUILD_IDS: set[int] = set()
 STATE_LOCK = asyncio.Lock()
+# Prevent overlapping on_ready handlers from duplicating guild-wide sync passes.
+READY_SYNC_LOCK = asyncio.Lock()
 # Fixed striped locks avoid an ever-growing per-guild lock dictionary.
 GUILD_SYNC_LOCKS = [asyncio.Lock() for _ in range(32)]
 
@@ -354,84 +356,85 @@ async def on_guild_remove(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
-    """Synchronize every current guild and retry temporary failures until ready."""
-    global discord_ready, commands_synced
-    userinfo_command = bot.tree.get_command("userinfo")
-    if userinfo_command is not None:
-        for parameter in userinfo_command.parameters:
-            logging.info("Перевірка параметра /userinfo.%s: required=%s", parameter.name, parameter.required)
+    async with READY_SYNC_LOCK:
+        """Synchronize every current guild and retry temporary failures until ready."""
+        global discord_ready, commands_synced
+        userinfo_command = bot.tree.get_command("userinfo")
+        if userinfo_command is not None:
+            for parameter in userinfo_command.parameters:
+                logging.info("Перевірка параметра /userinfo.%s: required=%s", parameter.name, parameter.required)
 
-    async with STATE_LOCK:
-        if commands_synced:
-            discord_ready = bot.is_ready()
-            return
-        discord_ready = False
+        async with STATE_LOCK:
+            if commands_synced:
+                discord_ready = bot.is_ready()
+                return
+            discord_ready = False
 
-    attempt = 0
-    synced_this_pass: set[int] = set()
-    while not bot.is_closed():
-        try:
-            while True:
-                guilds = list(bot.guilds)
-                for guild in guilds:
-                    if guild.id in synced_this_pass:
-                        continue
-                    await sync_and_record_guild(guild)
-                    synced_this_pass.add(guild.id)
+        attempt = 0
+        synced_this_pass: set[int] = set()
+        while not bot.is_closed():
+            try:
+                while True:
+                    guilds = list(bot.guilds)
+                    for guild in guilds:
+                        if guild.id in synced_this_pass:
+                            continue
+                        await sync_and_record_guild(guild)
+                        synced_this_pass.add(guild.id)
 
-                async with STATE_LOCK:
-                    current_guild_ids = {guild.id for guild in bot.guilds}
-                    if current_guild_ids.issubset(synced_this_pass):
-                        commands_synced = True
-                        discord_ready = bot.is_ready()
-                        break
+                    async with STATE_LOCK:
+                        current_guild_ids = {guild.id for guild in bot.guilds}
+                        if current_guild_ids.issubset(synced_this_pass):
+                            commands_synced = True
+                            discord_ready = bot.is_ready()
+                            break
 
-            logging.info(
-                "Локальну синхронізацію завершено. Серверів: %s",
-                len(bot.guilds)
-            )
-            logging.info(f"Бот готовий: {bot.user} (ID: {bot.user.id})")
-            return
+                logging.info(
+                    "Локальну синхронізацію завершено. Серверів: %s",
+                    len(bot.guilds)
+                )
+                logging.info(f"Бот готовий: {bot.user} (ID: {bot.user.id})")
+                return
 
-        except discord.HTTPException as error:
-            status = getattr(error, "status", None)
-            if status not in (408, 429, 500, 502, 503, 504):
+            except discord.HTTPException as error:
+                status = getattr(error, "status", None)
+                if status not in (408, 429, 500, 502, 503, 504):
+                    async with STATE_LOCK:
+                        commands_synced = False
+                        discord_ready = False
+                    logging.exception("Постійна помилка синхронізації slash-команд.")
+                    return
+                retry_after = getattr(error, "retry_after", None)
+                try:
+                    delay = float(retry_after)
+                    if not delay > 0:
+                        raise ValueError("Invalid Discord retry_after")
+                    delay = min(delay, 900.0)
+                except (TypeError, ValueError):
+                    delay = min(300.0, 5.0 * (2 ** min(attempt, 6)))
+            except (OSError, asyncio.TimeoutError) as error:
+                delay = min(300.0, 5.0 * (2 ** min(attempt, 6)))
+                logging.warning(
+                    "Мережева помилка початкової синхронізації (%s).",
+                    type(error).__name__,
+                )
+            except Exception:
                 async with STATE_LOCK:
                     commands_synced = False
                     discord_ready = False
-                logging.exception("Постійна помилка синхронізації slash-команд.")
+                logging.exception("Не вдалося синхронізувати slash-команди; бот не готовий.")
                 return
-            retry_after = getattr(error, "retry_after", None)
-            try:
-                delay = float(retry_after)
-                if not delay > 0:
-                    raise ValueError("Invalid Discord retry_after")
-                delay = min(delay, 900.0)
-            except (TypeError, ValueError):
-                delay = min(300.0, 5.0 * (2 ** min(attempt, 6)))
-        except (OSError, asyncio.TimeoutError) as error:
-            delay = min(300.0, 5.0 * (2 ** min(attempt, 6)))
+
+            attempt += 1
             logging.warning(
-                "Мережева помилка початкової синхронізації (%s).",
-                type(error).__name__,
+                "Тимчасова помилка початкової синхронізації; повтор %s через %.1fs.",
+                attempt, delay,
             )
-        except Exception:
-            async with STATE_LOCK:
-                commands_synced = False
-                discord_ready = False
-            logging.exception("Не вдалося синхронізувати slash-команди; бот не готовий.")
-            return
+            await asyncio.sleep(delay)
 
-        attempt += 1
-        logging.warning(
-            "Тимчасова помилка початкової синхронізації; повтор %s через %.1fs.",
-            attempt, delay,
-        )
-        await asyncio.sleep(delay)
-
-    async with STATE_LOCK:
-        commands_synced = False
-        discord_ready = False
+        async with STATE_LOCK:
+            commands_synced = False
+            discord_ready = False
 
 
 @bot.event
