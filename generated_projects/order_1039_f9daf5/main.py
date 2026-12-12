@@ -40,16 +40,43 @@ async def on_ready():
     """Подія, що спрацьовує після підключення до Discord."""
     global discord_ready, commands_synced
     discord_ready = False
-    logger.info(f"Logged in as {client.user} (ID: {client.user.id})")
-    # Mark ready only after Discord accepts the command sync.
-    try:
-        await tree.sync()
-    except Exception:
-        logger.exception("Failed to sync slash commands; bot remains not ready.")
+    logger.info("Logged in as %s (ID: %s)", client.user, client.user.id)
+
+    # Avoid repeating the application-wide sync after a successful reconnect.
+    if not commands_synced:
+        for attempt in range(1, 4):
+            try:
+                await tree.sync()
+                commands_synced = True
+                logger.info("Slash commands synced successfully.")
+                break
+            except discord.HTTPException as error:
+                status = getattr(error, "status", None)
+                if status not in (429, 500, 502, 503, 504) or attempt == 3:
+                    logger.exception(
+                        "Slash command sync failed (HTTP %s); bot remains not ready.",
+                        status,
+                    )
+                    return
+                retry_after = getattr(error, "retry_after", None)
+                try:
+                    delay = min(15.0, max(1.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = float(2 ** (attempt - 1))
+                logger.warning(
+                    "Temporary slash command sync error; retry %s/3 in %.1fs.",
+                    attempt + 1,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+            except Exception:
+                logger.exception("Unexpected slash command sync failure; bot remains not ready.")
+                return
+
+    if not commands_synced:
         return
-    commands_synced = True
     discord_ready = True
-    logger.info("Slash commands synced successfully.")
+    logger.info("Discord is ready.")
 
 
 @client.event
