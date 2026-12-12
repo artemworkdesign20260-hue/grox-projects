@@ -36,12 +36,37 @@ async def ping(interaction: discord.Interaction):
 async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
-    await tree.sync()
-    commands_synced = True
-    discord_ready = True
     bot_id = bot.user.id if bot.user else None
     print(f"Logged in as {bot.user} (ID: {bot_id})")
-    print("Slash commands synced; Discord is ready.")
+
+    # Avoid repeating the application-wide sync on every Gateway reconnect.
+    if not commands_synced:
+        for attempt in range(1, 4):
+            try:
+                await tree.sync()
+                commands_synced = True
+                print("Slash commands synced successfully.")
+                break
+            except discord.HTTPException as error:
+                status = getattr(error, "status", None)
+                if status not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                    print(f"Slash command sync failed (HTTP {status}); bot remains not ready.")
+                    return
+                retry_after = getattr(error, "retry_after", None)
+                try:
+                    delay = min(15.0, max(1.0, float(retry_after)))
+                except (TypeError, ValueError):
+                    delay = float(2 ** (attempt - 1))
+                print(f"Temporary command sync error; retry {attempt + 1}/3 in {delay:.1f}s.")
+                await asyncio.sleep(delay)
+            except Exception as error:
+                print(f"Unexpected slash command sync failure: {type(error).__name__}")
+                return
+
+    if not commands_synced:
+        return
+    discord_ready = True
+    print("Discord is ready.")
 
 
 @bot.event
