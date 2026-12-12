@@ -532,13 +532,6 @@ async def on_message(message: discord.Message) -> None:
         else:
             ACTIVE_CHAT_COUNTS.pop(history_key, None)
 
-        logging.exception("Помилка під час генерації відповіді в чаті")
-        try:
-            await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
-        except discord.HTTPException:
-            logging.exception("Не вдалося надіслати повідомлення про помилку в чаті")
-
-
 # ---------- Діагностика Discord interactions ----------
 @bot.listen("on_interaction")
 async def log_interaction(interaction: discord.Interaction) -> None:
