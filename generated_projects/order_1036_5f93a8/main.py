@@ -49,7 +49,7 @@ async def on_ready():
                 break
             except discord.HTTPException as error:
                 status = getattr(error, "status", None)
-                if status not in (429, 500, 502, 503, 504) or attempt == 3:
+                if status not in (408, 429, 500, 502, 503, 504) or attempt == 3:
                     print(f"Slash command sync failed (HTTP {status}); bot remains not ready.")
                     return
                 retry_after = getattr(error, "retry_after", None)
