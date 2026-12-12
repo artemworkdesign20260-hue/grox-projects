@@ -80,6 +80,7 @@ async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
     commands_synced = False
+    SYNCED_GUILD_IDS.clear()
     try:
         # Repeat if guild membership changes while this pass is running.
         while True:
