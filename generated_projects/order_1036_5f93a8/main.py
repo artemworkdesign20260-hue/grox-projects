@@ -50,13 +50,19 @@ async def sync_guild_commands(guild: discord.Guild) -> int:
             if status not in (429, 500, 502, 503, 504) or attempt == 2:
                 raise
             retry_after = getattr(error, "retry_after", None)
-            delay = min(max(float(retry_after or (2 ** attempt)), 0.5), 30.0)
+            try:
+                delay = float(retry_after)
+                if not delay > 0:
+                    raise ValueError("Invalid Discord retry_after")
+                delay = min(delay, 900.0)
+            except (TypeError, ValueError):
+                delay = min(300.0, float(2 ** (attempt + 1)))
             print(f"Temporary Discord sync error ({status}); retrying in {delay:.1f}s")
             await asyncio.sleep(delay)
         except (OSError, asyncio.TimeoutError):
             if attempt == 2:
                 raise
-            await asyncio.sleep(2 ** attempt)
+            await asyncio.sleep(min(300.0, float(2 ** (attempt + 1))))
     raise RuntimeError("Discord command synchronization failed after retries.")
 
 
@@ -77,24 +83,62 @@ async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
     commands_synced = False
-    try:
-        # Repeat if guild membership changes while this pass is running.
-        while True:
-            synced_total = 0
-            for guild in list(bot.guilds):
-                synced_total += await sync_and_record_guild(guild)
-            current_guild_ids = {guild.id for guild in bot.guilds}
-            commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
-            if commands_synced:
-                discord_ready = bot.is_ready()
-                break
-        bot_id = bot.user.id if bot.user else None
-        print(f"Logged in as {bot.user} (ID: {bot_id}); synced {synced_total} guild commands.")
-    except Exception:
-        import traceback; traceback.print_exc()
-        commands_synced = False
-        discord_ready = False
-        return
+    attempt = 0
+    synced_this_pass = set()
+
+    while not bot.is_closed():
+        try:
+            while True:
+                synced_total = 0
+                for guild in list(bot.guilds):
+                    if guild.id in synced_this_pass:
+                        continue
+                    synced_total += await sync_and_record_guild(guild)
+                    synced_this_pass.add(guild.id)
+
+                current_guild_ids = {guild.id for guild in bot.guilds}
+                if current_guild_ids.issubset(synced_this_pass):
+                    commands_synced = True
+                    discord_ready = bot.is_ready()
+                    bot_id = bot.user.id if bot.user else None
+                    print(
+                        f"Logged in as {bot.user} (ID: {bot_id}); "
+                        f"synced {synced_total} guild commands."
+                    )
+                    return
+
+        except discord.HTTPException as error:
+            status = getattr(error, "status", None)
+            if status not in (429, 500, 502, 503, 504):
+                import traceback; traceback.print_exc()
+                commands_synced = False
+                discord_ready = False
+                return
+            retry_after = getattr(error, "retry_after", None)
+            try:
+                delay = float(retry_after)
+                if not delay > 0:
+                    raise ValueError("Invalid Discord retry_after")
+                delay = min(delay, 900.0)
+            except (TypeError, ValueError):
+                delay = min(300.0, 5.0 * (2 ** min(attempt, 6)))
+        except (OSError, asyncio.TimeoutError):
+            delay = min(300.0, 5.0 * (2 ** min(attempt, 6)))
+        except Exception:
+            import traceback; traceback.print_exc()
+            commands_synced = False
+            discord_ready = False
+            return
+
+        attempt += 1
+        print(
+            f"Temporary initial Discord command sync failure; "
+            f"retrying in {delay:.1f}s (attempt {attempt})."
+        )
+        await asyncio.sleep(delay)
+
+    commands_synced = False
+    discord_ready = False
 
 
 @bot.event
