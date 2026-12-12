@@ -13,7 +13,13 @@ from aiohttp import web
 discord_ready = False
 commands_synced = False
 SYNCED_GUILD_IDS: set[int] = set()
-SYNC_LOCK = asyncio.Lock()
+STATE_LOCK = asyncio.Lock()
+GUILD_SYNC_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def guild_sync_lock(guild_id: int) -> asyncio.Lock:
+    """Return the per-guild lock used to prevent duplicate concurrent syncs."""
+    return GUILD_SYNC_LOCKS.setdefault(guild_id, asyncio.Lock())
 
 # Налаштування логування
 logging.basicConfig(
@@ -222,62 +228,64 @@ async def sync_guild_commands(guild: discord.Guild) -> int:
     raise RuntimeError("Не вдалося синхронізувати команди сервера після 3 спроб")
 
 
+async def sync_and_record_guild(guild: discord.Guild) -> int:
+    """Serialize syncs for one guild and update aggregate readiness safely."""
+    global discord_ready, commands_synced
+    async with guild_sync_lock(guild.id):
+        count = await sync_guild_commands(guild)
+        async with STATE_LOCK:
+            SYNCED_GUILD_IDS.add(guild.id)
+            current_guild_ids = {current_guild.id for current_guild in bot.guilds}
+            commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
+            discord_ready = commands_synced and bot.is_ready()
+        return count
+
+
 @bot.event
 async def on_guild_join(guild: discord.Guild) -> None:
-    """Синхронізує новий сервер і не дозволяє передчасно оголосити готовність."""
+    """Synchronize a newly joined guild with retries without blocking other guilds."""
     global discord_ready, commands_synced
-
     attempt = 0
-    async with SYNC_LOCK:
-        # The new guild is already present in bot.guilds when this event fires.
-        # Mark the bot not-ready until every current guild has synced.
+
+    async with STATE_LOCK:
         commands_synced = False
         discord_ready = False
 
-        while any(current_guild.id == guild.id for current_guild in bot.guilds) and not bot.is_closed():
-            try:
-                count = await sync_guild_commands(guild)
-                SYNCED_GUILD_IDS.add(guild.id)
-                current_guild_ids = {current_guild.id for current_guild in bot.guilds}
-                commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
-                discord_ready = commands_synced and bot.is_ready()
-                logging.info(
-                    "Новий сервер підключено; синхронізовано %s команд для %s (%s); "
-                    "all_guilds_synced=%s",
-                    count, guild.name, guild.id, commands_synced
-                )
-                return
-            except discord.HTTPException as error:
-                status = getattr(error, "status", None)
-                if status not in (429, 500, 502, 503, 504):
-                    logging.exception(
-                        "Постійна помилка синхронізації команд для сервера %s (%s)",
-                        guild.name, guild.id
-                    )
-                    commands_synced = False
-                    discord_ready = False
-                    return
-
-                attempt += 1
-                delay = min(300.0, 5.0 * (2 ** min(attempt - 1, 6)))
-                logging.warning(
-                    "Тимчасова помилка синхронізації guild %s (HTTP %s); "
-                    "повтор %s через %.1fs",
-                    guild.id, status, attempt + 1, delay,
-                )
-                await asyncio.sleep(delay)
-            except Exception:
+    while any(current_guild.id == guild.id for current_guild in bot.guilds) and not bot.is_closed():
+        try:
+            count = await sync_and_record_guild(guild)
+            logging.info(
+                "Новий сервер підключено; синхронізовано %s команд для %s (%s); "
+                "all_guilds_synced=%s",
+                count, guild.name, guild.id, commands_synced
+            )
+            return
+        except discord.HTTPException as error:
+            status = getattr(error, "status", None)
+            if status not in (429, 500, 502, 503, 504):
                 logging.exception(
-                    "Неочікувана помилка синхронізації команд для сервера %s (%s)",
+                    "Постійна помилка синхронізації команд для сервера %s (%s)",
                     guild.name, guild.id
                 )
-                commands_synced = False
-                discord_ready = False
                 return
 
-        # The bot left this guild while retrying. Recalculate readiness against
-        # the guilds that remain instead of restoring a stale previous flag.
-        if not bot.is_closed():
+            attempt += 1
+            delay = min(300.0, 5.0 * (2 ** min(attempt - 1, 6)))
+            logging.warning(
+                "Тимчасова помилка синхронізації guild %s (HTTP %s); "
+                "повтор %s через %.1fs",
+                guild.id, status, attempt + 1, delay,
+            )
+            await asyncio.sleep(delay)
+        except Exception:
+            logging.exception(
+                "Неочікувана помилка синхронізації команд для сервера %s (%s)",
+                guild.name, guild.id
+            )
+            return
+
+    if not bot.is_closed():
+        async with STATE_LOCK:
             SYNCED_GUILD_IDS.discard(guild.id)
             current_guild_ids = {current_guild.id for current_guild in bot.guilds}
             commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
@@ -286,9 +294,9 @@ async def on_guild_join(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_guild_remove(guild: discord.Guild) -> None:
-    """Прибирає сервер, якого бот більше не обслуговує, зі стану синхронізації."""
+    """Remove departed guilds from synchronization state."""
     global discord_ready, commands_synced
-    async with SYNC_LOCK:
+    async with STATE_LOCK:
         SYNCED_GUILD_IDS.discard(guild.id)
         current_guild_ids = {current_guild.id for current_guild in bot.guilds}
         commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
@@ -297,50 +305,42 @@ async def on_guild_remove(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
-    """Подія, що спрацьовує коли бот підключився до Discord."""
+    """Synchronize every current guild and only then report readiness."""
     global discord_ready, commands_synced
-    async with SYNC_LOCK:
-        userinfo_command = bot.tree.get_command("userinfo")
-        if userinfo_command is not None:
-            for parameter in userinfo_command.parameters:
-                logging.info("Перевірка параметра /userinfo.%s: required=%s", parameter.name, parameter.required)
-        if not commands_synced:
-            discord_ready = False
-            synced_total = 0
-            for attempt in range(1, 4):
-                try:
-                    synced_total = 0
-                    for guild in bot.guilds:
-                        synced_total += await sync_guild_commands(guild)
-                        SYNCED_GUILD_IDS.add(guild.id)
-                    current_guild_ids = {guild.id for guild in bot.guilds}
-                    commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
-                    if not commands_synced:
-                        raise RuntimeError("Не всі поточні сервери синхронізовані")
-                    logging.info(
-                        "Локальну синхронізацію завершено. Серверів: %s; команд: %s",
-                        len(bot.guilds), synced_total
-                    )
+    userinfo_command = bot.tree.get_command("userinfo")
+    if userinfo_command is not None:
+        for parameter in userinfo_command.parameters:
+            logging.info("Перевірка параметра /userinfo.%s: required=%s", parameter.name, parameter.required)
+
+    async with STATE_LOCK:
+        if commands_synced:
+            discord_ready = bot.is_ready()
+            return
+        discord_ready = False
+
+    try:
+        # Repeat if the guild cache changes while this pass is running.
+        while True:
+            guilds = list(bot.guilds)
+            for guild in guilds:
+                await sync_and_record_guild(guild)
+            async with STATE_LOCK:
+                current_guild_ids = {guild.id for guild in bot.guilds}
+                if current_guild_ids.issubset(SYNCED_GUILD_IDS):
+                    commands_synced = True
+                    discord_ready = bot.is_ready()
                     break
-                except discord.HTTPException as error:
-                    if getattr(error, "status", None) not in (429, 500, 502, 503, 504) or attempt == 3:
-                        logging.exception("Не вдалося синхронізувати slash-команди")
-                        commands_synced = False
-                        return
-                    delay = float(2 ** (attempt - 1))
-                    logging.warning(
-                        "Тимчасова помилка синхронізації команд сервера; повтор %s/3 через %.1fs",
-                        attempt + 1, delay,
-                    )
-                    await asyncio.sleep(delay)
-                except Exception:
-                    logging.exception("Не вдалося синхронізувати slash-команди")
-                    commands_synced = False
-                    return
-            if not commands_synced:
-                return
-        discord_ready = bot.is_ready()
+        logging.info(
+            "Локальну синхронізацію завершено. Серверів: %s",
+            len(bot.guilds)
+        )
         logging.info(f"Бот готовий: {bot.user} (ID: {bot.user.id})")
+    except Exception:
+        async with STATE_LOCK:
+            commands_synced = False
+            discord_ready = False
+        logging.exception("Не вдалося синхронізувати slash-команди; бот не готовий.")
+        return
 
 
 @bot.event
