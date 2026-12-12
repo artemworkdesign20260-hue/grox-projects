@@ -83,6 +83,7 @@ async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
     commands_synced = False
+    SYNCED_GUILD_IDS.clear()
     attempt = 0
     synced_this_pass = set()
 
