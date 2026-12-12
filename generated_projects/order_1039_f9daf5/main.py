@@ -35,21 +35,52 @@ async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(f"Pong! Latency: {latency_ms} ms")
 
 
+async def sync_guild_commands(guild: discord.Guild) -> int:
+    """Copy this bot's commands to one guild and retry temporary Discord failures."""
+    tree.copy_global_to(guild=guild)
+    for attempt in range(3):
+        try:
+            synced = await tree.sync(guild=guild)
+            return len(synced)
+        except discord.HTTPException as error:
+            status = getattr(error, "status", None)
+            if status not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+            retry_after = getattr(error, "retry_after", None)
+            delay = min(max(float(retry_after or (2 ** attempt)), 0.5), 30.0)
+            logger.warning("Temporary Discord sync error (%s); retrying in %.1fs", status, delay)
+            await asyncio.sleep(delay)
+        except (OSError, asyncio.TimeoutError):
+            if attempt == 2:
+                raise
+            await asyncio.sleep(2 ** attempt)
+    raise RuntimeError("Discord command synchronization failed after retries.")
+
+
 @client.event
 async def on_ready():
-    """Подія, що спрацьовує після підключення до Discord."""
     global discord_ready, commands_synced
     discord_ready = False
-    logger.info(f"Logged in as {client.user} (ID: {client.user.id})")
-    # Mark ready only after Discord accepts the command sync.
+    commands_synced = False
     try:
-        await tree.sync()
+        synced_total = 0
+        for guild in client.guilds:
+            synced_total += await sync_guild_commands(guild)
     except Exception:
         logger.exception("Failed to sync slash commands; bot remains not ready.")
         return
     commands_synced = True
     discord_ready = True
-    logger.info("Slash commands synced successfully.")
+    logger.info("Logged in as %s (ID: %s); synced %s guild commands.", client.user, client.user.id if client.user else None, synced_total)
+
+
+@client.event
+async def on_guild_join(guild: discord.Guild):
+    try:
+        count = await sync_guild_commands(guild)
+        logger.info("Synced %s commands for newly joined guild %s.", count, guild.id)
+    except Exception:
+        logger.exception("Failed to sync commands for newly joined guild %s.", guild.id)
 
 
 @client.event
