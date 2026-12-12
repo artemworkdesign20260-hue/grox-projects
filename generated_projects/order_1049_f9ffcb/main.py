@@ -313,7 +313,11 @@ async def on_guild_join(guild: discord.Guild) -> None:
                 return
 
             attempt += 1
-            delay = min(300.0, 5.0 * (2 ** min(attempt - 1, 6)))
+            retry_after = getattr(error, "retry_after", None)
+            try:
+                delay = min(900.0, max(1.0, float(retry_after)))
+            except (TypeError, ValueError):
+                delay = min(300.0, 5.0 * (2 ** min(attempt - 1, 6)))
             logging.warning(
                 "Тимчасова помилка синхронізації guild %s (HTTP %s); "
                 "повтор %s через %.1fs",
@@ -356,9 +360,9 @@ async def on_guild_remove(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    """Synchronize every current guild and retry temporary failures until ready."""
+    global discord_ready, commands_synced
     async with READY_SYNC_LOCK:
-        """Synchronize every current guild and retry temporary failures until ready."""
-        global discord_ready, commands_synced
         userinfo_command = bot.tree.get_command("userinfo")
         if userinfo_command is not None:
             for parameter in userinfo_command.parameters:
