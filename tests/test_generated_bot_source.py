@@ -69,6 +69,12 @@ class GeneratedBotRegressionTests(unittest.TestCase):
         self.assertEqual(sum(len(item["content"]) for item in history), 8)
         self.assertEqual(history[0]["content"], "abcdef")
 
+    def test_guild_removed_during_sync_is_not_retained_as_synced(self):
+        function = self.functions["sync_and_record_guild"]
+        source = ast.unparse(function)
+        self.assertIn("guild.id in current_guild_ids", source)
+        self.assertIn("SYNCED_GUILD_IDS.discard(guild.id)", source)
+
     def test_chat_admission_limit_is_positive_and_finite(self):
         values = {}
         for node in self.tree.body:
