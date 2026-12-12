@@ -1,0 +1,40 @@
+name: Generated Discord bots CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  syntax:
+    name: Python ${{ matrix.python-version }} — generated bots
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Compile every generated bot
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import py_compile
+
+          projects = sorted(Path("generated_projects").glob("order_*/main.py"))
+          if not projects:
+              raise SystemExit("No generated bot entrypoints were found.")
+
+          for source in projects:
+              py_compile.compile(str(source), doraise=True)
+              print(f"OK: {source}")
+
+          print(f"Successfully compiled {len(projects)} generated bot(s).")
+          PY
