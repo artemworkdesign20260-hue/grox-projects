@@ -46,6 +46,8 @@ bot.tree.allowed_installs = app_commands.AppInstallationType(
 
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
+# In-flight conversations must not be evicted while their API request is pending.
+ACTIVE_CHAT_KEYS: set[str] = set()
 MAX_HISTORY_MESSAGES = 8
 MAX_HISTORY_CHARS = 8000
 MAX_MESSAGE_CHARS = 2500
@@ -63,6 +65,19 @@ def trim_chat_history(history: list[dict[str, str]]) -> None:
         history.pop(0)
 
 
+def prune_chat_history() -> None:
+    """Evict least-recently-used inactive sessions without losing in-flight context."""
+    while len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
+        inactive_key = next(
+            (key for key in CHAT_HISTORY if key not in ACTIVE_CHAT_KEYS),
+            None,
+        )
+        if inactive_key is None:
+            # Temporary overflow is safer than evicting a conversation mid-request.
+            return
+        del CHAT_HISTORY[inactive_key]
+
+
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     """Генерує відповідь через Groq; історія обмежена останніми повідомленнями."""
     api_key = os.getenv("GROQ_API_KEY")
@@ -70,8 +85,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
     history = CHAT_HISTORY.setdefault(history_key, [])
     CHAT_HISTORY.move_to_end(history_key)
-    if len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
-        CHAT_HISTORY.popitem(last=False)
+    prune_chat_history()
     command_catalog = "\n".join(
         f"/{command.name} — {command.description or 'Опис відсутній'}"
         for command in bot.tree.get_commands()
@@ -342,8 +356,13 @@ async def on_message(message: discord.Message) -> None:
         history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
         conversation_lock = CHAT_LOCKS[hash(history_key) % len(CHAT_LOCKS)]
         async with conversation_lock:
-            async with message.channel.typing():
-                answer = await generate_chat_reply(message, prompt)
+            ACTIVE_CHAT_KEYS.add(history_key)
+            try:
+                async with message.channel.typing():
+                    answer = await generate_chat_reply(message, prompt)
+            finally:
+                ACTIVE_CHAT_KEYS.discard(history_key)
+                prune_chat_history()
         await message.reply(answer, mention_author=False)
     except Exception:
         logging.exception("Помилка під час генерації відповіді в чаті")
