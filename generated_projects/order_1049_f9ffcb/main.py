@@ -277,8 +277,12 @@ async def sync_and_record_guild(guild: discord.Guild) -> int:
     async with guild_sync_lock(guild.id):
         count = await sync_guild_commands(guild)
         async with STATE_LOCK:
-            SYNCED_GUILD_IDS.add(guild.id)
             current_guild_ids = {current_guild.id for current_guild in bot.guilds}
+            if guild.id in current_guild_ids:
+                SYNCED_GUILD_IDS.add(guild.id)
+            else:
+                # The guild may have been removed while its HTTP sync was in flight.
+                SYNCED_GUILD_IDS.discard(guild.id)
             commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
             discord_ready = commands_synced and bot.is_ready()
         return count
