@@ -191,7 +191,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
 
 # ---------- Health endpoint ----------
 async def health_handler(request: web.Request) -> web.Response:
-    """Повертає статус health‑check."""
+    """Liveness endpoint: process is responding, even during Discord reconnects."""
     return web.json_response({
         "status": "ok",
         "discord_ready": discord_ready,
@@ -200,10 +200,24 @@ async def health_handler(request: web.Request) -> web.Response:
     })
 
 
+async def readiness_handler(request: web.Request) -> web.Response:
+    """Readiness endpoint: return 503 until Discord and command sync are ready."""
+    ready = discord_ready and bot.is_ready() and commands_synced
+    payload = {
+        "status": "ready" if ready else "not_ready",
+        "discord_ready": discord_ready,
+        "commands_synced": commands_synced,
+        "bot_id": bot.user.id if bot.user else None,
+        "guild_count": len(bot.guilds),
+    }
+    return web.json_response(payload, status=200 if ready else 503)
+
+
 async def start_health_server() -> web.AppRunner:
-    """Запускає простий HTTP‑сервер для health‑check."""
+    """Start liveness and readiness endpoints."""
     app = web.Application()
     app.router.add_get("/", health_handler)
+    app.router.add_get("/readyz", readiness_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
