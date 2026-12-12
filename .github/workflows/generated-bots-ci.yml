@@ -64,3 +64,5 @@ jobs:
           PY
       - name: Compile all generated Python modules
         run: python -m compileall -q generated_projects
+      - name: Run generated bot regression tests
+        run: python -m unittest discover -s tests -v
