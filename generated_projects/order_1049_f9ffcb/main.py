@@ -160,7 +160,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
                         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
                         json=request_payload,
                     ) as response:
-                    if response.status == 200:
+                        if response.status == 200:
                             data = await response.json()
                             break
                         detail = (await response.text())[:300]
