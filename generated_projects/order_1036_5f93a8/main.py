@@ -13,6 +13,7 @@ PORT = int(os.getenv("PORT", "8000"))
 
 # Global flag for health endpoint
 discord_ready = False
+commands_synced = False
 
 # ---------- Discord Bot ----------
 intents = discord.Intents.default()
@@ -33,9 +34,10 @@ async def ping(interaction: discord.Interaction):
 
 @bot.event
 async def on_ready():
-    global discord_ready
+    global discord_ready, commands_synced
     discord_ready = False
     await tree.sync()
+    commands_synced = True
     discord_ready = True
     bot_id = bot.user.id if bot.user else None
     print(f"Logged in as {bot.user} (ID: {bot_id})")
@@ -52,8 +54,8 @@ async def on_disconnect():
 @bot.event
 async def on_resumed():
     global discord_ready
-    discord_ready = True
-    print("Discord Gateway session resumed; readiness restored.")
+    discord_ready = commands_synced
+    print("Discord Gateway session resumed; commands_synced=%s" % commands_synced)
 
 
 # ---------- Health HTTP Server ----------
