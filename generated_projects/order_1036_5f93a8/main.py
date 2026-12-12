@@ -14,6 +14,12 @@ PORT = int(os.getenv("PORT", "8000"))
 # Global flag for health endpoint
 discord_ready = False
 commands_synced = False
+SYNCED_GUILD_IDS: set[int] = set()
+GUILD_SYNC_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def guild_sync_lock(guild_id: int) -> asyncio.Lock:
+    return GUILD_SYNC_LOCKS.setdefault(guild_id, asyncio.Lock())
 
 # ---------- Discord Bot ----------
 intents = discord.Intents.default()
@@ -54,32 +60,86 @@ async def sync_guild_commands(guild: discord.Guild) -> int:
     raise RuntimeError("Discord command synchronization failed after retries.")
 
 
+async def sync_and_record_guild(guild: discord.Guild) -> int:
+    """Serialize command sync for one guild and update aggregate readiness."""
+    global discord_ready, commands_synced
+    async with guild_sync_lock(guild.id):
+        count = await sync_guild_commands(guild)
+        SYNCED_GUILD_IDS.add(guild.id)
+        current_guild_ids = {current.id for current in bot.guilds}
+        commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
+        discord_ready = commands_synced and bot.is_ready()
+        return count
+
+
 @bot.event
 async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
     commands_synced = False
     try:
-        synced_total = 0
-        for guild in bot.guilds:
-            synced_total += await sync_guild_commands(guild)
+        # Repeat if guild membership changes while this pass is running.
+        while True:
+            synced_total = 0
+            for guild in list(bot.guilds):
+                synced_total += await sync_and_record_guild(guild)
+            current_guild_ids = {guild.id for guild in bot.guilds}
+            commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
+            if commands_synced:
+                discord_ready = bot.is_ready()
+                break
+        bot_id = bot.user.id if bot.user else None
+        print(f"Logged in as {bot.user} (ID: {bot_id}); synced {synced_total} guild commands.")
     except Exception:
         import traceback; traceback.print_exc()
+        commands_synced = False
+        discord_ready = False
         return
-    commands_synced = True
-    discord_ready = True
-    bot_id = bot.user.id if bot.user else None
-    print(f"Logged in as {bot.user} (ID: {bot_id}); synced {synced_total} guild commands.")
 
 
 @bot.event
 async def on_guild_join(guild: discord.Guild):
-    try:
-        count = await sync_guild_commands(guild)
-        print(f"Synced {count} commands for newly joined guild {guild.id}.")
-    except Exception:
-        import traceback; traceback.print_exc()
+    """Retry transient sync failures without blocking other guilds."""
+    global discord_ready, commands_synced
+    commands_synced = False
+    discord_ready = False
+    attempt = 0
 
+    while any(current.id == guild.id for current in bot.guilds) and not bot.is_closed():
+        try:
+            count = await sync_and_record_guild(guild)
+            print(f"Synced {count} commands for newly joined guild {guild.id}.")
+            return
+        except discord.HTTPException as error:
+            status = getattr(error, "status", None)
+            if status not in (429, 500, 502, 503, 504):
+                import traceback; traceback.print_exc()
+                return
+        except (OSError, asyncio.TimeoutError, RuntimeError):
+            pass
+        except Exception:
+            import traceback; traceback.print_exc()
+            return
+
+        attempt += 1
+        delay = min(300.0, 5.0 * (2 ** min(attempt - 1, 6)))
+        print(f"Temporary command sync failure for guild {guild.id}; retrying in {delay:.1f}s")
+        await asyncio.sleep(delay)
+
+    if not bot.is_closed():
+        SYNCED_GUILD_IDS.discard(guild.id)
+        current_guild_ids = {current.id for current in bot.guilds}
+        commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
+        discord_ready = commands_synced and bot.is_ready()
+
+
+@bot.event
+async def on_guild_remove(guild: discord.Guild):
+    global discord_ready, commands_synced
+    SYNCED_GUILD_IDS.discard(guild.id)
+    current_guild_ids = {current.id for current in bot.guilds}
+    commands_synced = current_guild_ids.issubset(SYNCED_GUILD_IDS)
+    discord_ready = commands_synced and bot.is_ready()
 
 @bot.event
 async def on_disconnect():
