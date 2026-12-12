@@ -54,7 +54,11 @@ bot.tree.allowed_installs = app_commands.AppInstallationType(
 
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 MAX_CHAT_SESSIONS = 500
+# In-flight conversations must not be evicted while their API request is pending.
+ACTIVE_CHAT_KEYS: set[str] = set()
 MAX_HISTORY_MESSAGES = 8
+# Bound concurrent outbound Groq requests to avoid burst amplification.
+GROQ_REQUEST_SEMAPHORE = asyncio.Semaphore(4)
 MAX_HISTORY_CHARS = 8000
 MAX_MESSAGE_CHARS = 2500
 # Fixed striped locks serialize updates to the same conversation without an unbounded lock map.
@@ -71,6 +75,19 @@ def trim_chat_history(history: list[dict[str, str]]) -> None:
         history.pop(0)
 
 
+def prune_chat_history() -> None:
+    """Evict least-recently-used inactive sessions without losing in-flight context."""
+    while len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
+        inactive_key = next(
+            (key for key in CHAT_HISTORY if key not in ACTIVE_CHAT_KEYS),
+            None,
+        )
+        if inactive_key is None:
+            # Temporary overflow is safer than evicting a conversation mid-request.
+            return
+        del CHAT_HISTORY[inactive_key]
+
+
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     """Генерує відповідь через Groq; історія обмежена останніми повідомленнями."""
     api_key = os.getenv("GROQ_API_KEY")
@@ -78,8 +95,7 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
     history = CHAT_HISTORY.setdefault(history_key, [])
     CHAT_HISTORY.move_to_end(history_key)
-    if len(CHAT_HISTORY) > MAX_CHAT_SESSIONS:
-        CHAT_HISTORY.popitem(last=False)
+    prune_chat_history()
     command_catalog = "\n".join(
         f"/{command.name} — {command.description or 'Опис відсутній'}"
         for command in bot.tree.get_commands()
@@ -135,34 +151,35 @@ async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
     timeout = aiohttp.ClientTimeout(total=25, connect=8)
     request_payload = {"model": GROQ_MODEL, "messages": messages, "temperature": 0.7, "max_tokens": 700}
     data = None
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        for attempt in range(1, 4):
-            try:
-                async with session.post(
-                    GROQ_CHAT_URL,
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json=request_payload,
-                ) as response:
+    async with GROQ_REQUEST_SEMAPHORE:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            for attempt in range(1, 4):
+                try:
+                    async with session.post(
+                        GROQ_CHAT_URL,
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json=request_payload,
+                    ) as response:
                     if response.status == 200:
-                        data = await response.json()
-                        break
-                    detail = (await response.text())[:300]
-                    if response.status not in (408, 429, 500, 502, 503, 504) or attempt == 3:
-                        logging.error("Groq chat API returned HTTP %s (attempt %s): %s", response.status, attempt, detail)
-                        raise RuntimeError(f"Groq API HTTP {response.status}")
-                    retry_after = response.headers.get("Retry-After", "")
-                    try:
-                        delay = min(8.0, max(1.0, float(retry_after)))
-                    except (TypeError, ValueError):
-                        delay = min(8.0, 2 ** (attempt - 1))
-                    logging.warning("Groq transient HTTP %s; retry %s/3 in %.1fs", response.status, attempt + 1, delay)
+                            data = await response.json()
+                            break
+                        detail = (await response.text())[:300]
+                        if response.status not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                            logging.error("Groq chat API returned HTTP %s (attempt %s): %s", response.status, attempt, detail)
+                            raise RuntimeError(f"Groq API HTTP {response.status}")
+                        retry_after = response.headers.get("Retry-After", "")
+                        try:
+                            delay = min(8.0, max(1.0, float(retry_after)))
+                        except (TypeError, ValueError):
+                            delay = min(8.0, 2 ** (attempt - 1))
+                        logging.warning("Groq transient HTTP %s; retry %s/3 in %.1fs", response.status, attempt + 1, delay)
+                        await asyncio.sleep(delay)
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    if attempt == 3:
+                        raise
+                    delay = min(8.0, 2 ** (attempt - 1))
+                    logging.warning("Groq network timeout/error; retry %s/3 in %.1fs", attempt + 1, delay)
                     await asyncio.sleep(delay)
-            except (aiohttp.ClientError, asyncio.TimeoutError):
-                if attempt == 3:
-                    raise
-                delay = min(8.0, 2 ** (attempt - 1))
-                logging.warning("Groq network timeout/error; retry %s/3 in %.1fs", attempt + 1, delay)
-                await asyncio.sleep(delay)
 
     try:
         answer = data["choices"][0]["message"]["content"].strip()
@@ -466,8 +483,13 @@ async def on_message(message: discord.Message) -> None:
         history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
         conversation_lock = CHAT_LOCKS[hash(history_key) % len(CHAT_LOCKS)]
         async with conversation_lock:
-            async with message.channel.typing():
-                answer = await generate_chat_reply(message, prompt)
+            ACTIVE_CHAT_KEYS.add(history_key)
+            try:
+                async with message.channel.typing():
+                    answer = await generate_chat_reply(message, prompt)
+            finally:
+                ACTIVE_CHAT_KEYS.discard(history_key)
+                prune_chat_history()
         await message.reply(answer, mention_author=False)
     except Exception:
         logging.exception("Помилка під час генерації відповіді в чаті")
