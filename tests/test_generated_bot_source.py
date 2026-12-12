@@ -44,6 +44,31 @@ class GeneratedBotRegressionTests(unittest.TestCase):
         self.assertIn("/", routes)
         self.assertIn("/readyz", routes)
 
+
+    def test_trim_chat_history_enforces_message_limit(self):
+        function = self.functions["trim_chat_history"]
+        isolated = ast.Module(body=[function], type_ignores=[])
+        namespace = {"MAX_HISTORY_MESSAGES": 8, "MAX_HISTORY_CHARS": 8000}
+        exec(compile(ast.fix_missing_locations(isolated), str(SOURCE), "exec"), namespace)
+        history = [{"role": "user", "content": str(index)} for index in range(11)]
+        namespace["trim_chat_history"](history)
+        self.assertEqual(len(history), 8)
+        self.assertEqual(history[0]["content"], "3")
+
+    def test_trim_chat_history_enforces_character_budget(self):
+        function = self.functions["trim_chat_history"]
+        isolated = ast.Module(body=[function], type_ignores=[])
+        namespace = {"MAX_HISTORY_MESSAGES": 8, "MAX_HISTORY_CHARS": 10}
+        exec(compile(ast.fix_missing_locations(isolated), str(SOURCE), "exec"), namespace)
+        history = [
+            {"role": "user", "content": "123456"},
+            {"role": "assistant", "content": "abcdef"},
+            {"role": "user", "content": "xy"},
+        ]
+        namespace["trim_chat_history"](history)
+        self.assertEqual(sum(len(item["content"]) for item in history), 8)
+        self.assertEqual(history[0]["content"], "abcdef")
+
     def test_chat_admission_limit_is_positive_and_finite(self):
         values = {}
         for node in self.tree.body:
