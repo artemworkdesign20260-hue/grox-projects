@@ -227,7 +227,7 @@ async def on_guild_join(guild: discord.Guild) -> None:
     previously_synced = commands_synced
     attempt = 0
 
-    while guild.id in bot.guilds and not bot.is_closed():
+    while any(current_guild.id == guild.id for current_guild in bot.guilds) and not bot.is_closed():
         try:
             count = await sync_guild_commands(guild)
             logging.info(
@@ -276,7 +276,9 @@ async def on_guild_join(guild: discord.Guild) -> None:
 
     # The bot left this guild while waiting to retry; restore the prior
     # all-guild readiness state because this guild no longer needs syncing.
-    if previously_synced and not bot.is_closed():
+    if previously_synced and not bot.is_closed() and not any(
+        current_guild.id == guild.id for current_guild in bot.guilds
+    ):
         commands_synced = True
         discord_ready = bot.is_ready()
 
