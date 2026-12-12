@@ -253,10 +253,12 @@ async def on_ready() -> None:
                 synced_total = 0
                 for guild in bot.guilds:
                     synced_total += await sync_guild_commands(guild)
-                await bot.tree.sync()
+                # Do not perform application-wide sync: other deployed projects
+                # may share this Discord Application ID. Guild-scoped sync above
+                # is sufficient and cannot overwrite the global command set.
                 commands_synced = True
                 logging.info(
-                    "Синхронізацію завершено. Серверів: %s; локально синхронізовано команд: %s",
+                    "Локальну синхронізацію завершено. Серверів: %s; команд: %s",
                     len(bot.guilds), synced_total
                 )
                 break
@@ -266,7 +268,7 @@ async def on_ready() -> None:
                     return
                 delay = float(2 ** (attempt - 1))
                 logging.warning(
-                    "Тимчасова помилка глобальної синхронізації; повтор %s/3 через %.1fs",
+                    "Тимчасова помилка синхронізації команд сервера; повтор %s/3 через %.1fs",
                     attempt + 1, delay,
                 )
                 await asyncio.sleep(delay)
