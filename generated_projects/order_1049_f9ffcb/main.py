@@ -56,6 +56,9 @@ bot.tree.allowed_installs = app_commands.AppInstallationType(
 CHAT_HISTORY: OrderedDict[str, list[dict[str, str]]] = OrderedDict()
 # Includes queued and running requests; protects active sessions from LRU eviction.
 ACTIVE_CHAT_COUNTS: dict[str, int] = {}
+# Bound queued + running AI message handlers to avoid unbounded task/history growth.
+ACTIVE_CHAT_REQUESTS = 0
+MAX_ACTIVE_CHAT_REQUESTS = 32
 GROQ_SEMAPHORE = asyncio.Semaphore(4)
 MAX_CHAT_SESSIONS = 500
 MAX_HISTORY_MESSAGES = 8
@@ -488,22 +491,40 @@ async def on_message(message: discord.Message) -> None:
         prompt = prompt.replace(f"<@{bot.user.id}>", "").replace(f"<@!{bot.user.id}>", "").strip()
     if not prompt:
         prompt = "Привіт! Коротко розкажи, чим можеш допомогти."
-    try:
-        history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
-        conversation_lock = CHAT_LOCKS[hash(history_key) % len(CHAT_LOCKS)]
-        ACTIVE_CHAT_COUNTS[history_key] = ACTIVE_CHAT_COUNTS.get(history_key, 0) + 1
+    global ACTIVE_CHAT_REQUESTS
+    if ACTIVE_CHAT_REQUESTS >= MAX_ACTIVE_CHAT_REQUESTS:
         try:
-            async with conversation_lock:
-                async with message.channel.typing():
-                    answer = await generate_chat_reply(message, prompt)
-            await message.reply(answer, mention_author=False)
-        finally:
-            remaining = ACTIVE_CHAT_COUNTS.get(history_key, 1) - 1
-            if remaining > 0:
-                ACTIVE_CHAT_COUNTS[history_key] = remaining
-            else:
-                ACTIVE_CHAT_COUNTS.pop(history_key, None)
+            await message.reply(
+                "Зараз забагато запитів. Спробуй ще раз трохи пізніше.",
+                mention_author=False,
+            )
+        except discord.HTTPException:
+            logging.warning("Не вдалося повідомити про перевантаження AI-черги.")
+        return
+
+    ACTIVE_CHAT_REQUESTS += 1
+    history_key = f"{message.guild.id if message.guild else 'dm'}:{message.channel.id}:{message.author.id}"
+    conversation_lock = CHAT_LOCKS[hash(history_key) % len(CHAT_LOCKS)]
+    ACTIVE_CHAT_COUNTS[history_key] = ACTIVE_CHAT_COUNTS.get(history_key, 0) + 1
+    try:
+        async with conversation_lock:
+            async with message.channel.typing():
+                answer = await generate_chat_reply(message, prompt)
+        await message.reply(answer, mention_author=False)
     except Exception:
+        logging.exception("Помилка під час генерації відповіді в чаті")
+        try:
+            await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
+        except discord.HTTPException:
+            logging.exception("Не вдалося надіслати повідомлення про помилку в чаті")
+    finally:
+        ACTIVE_CHAT_REQUESTS = max(0, ACTIVE_CHAT_REQUESTS - 1)
+        remaining = ACTIVE_CHAT_COUNTS.get(history_key, 1) - 1
+        if remaining > 0:
+            ACTIVE_CHAT_COUNTS[history_key] = remaining
+        else:
+            ACTIVE_CHAT_COUNTS.pop(history_key, None)
+
         logging.exception("Помилка під час генерації відповіді в чаті")
         try:
             await message.reply("Вибач, зараз не можу сформувати відповідь. Спробуй ще раз трохи пізніше.", mention_author=False)
