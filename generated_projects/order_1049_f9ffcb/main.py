@@ -427,9 +427,10 @@ async def clear(interaction: Interaction, count: int) -> None:
             "❌ Ця команда працює лише в текстових каналах або гілках.", ephemeral=True
         )
         return
-    if not interaction.user.guild_permissions.manage_messages:
+    user_channel_permissions = interaction.channel.permissions_for(interaction.user)
+    if not user_channel_permissions.manage_messages:
         await interaction.followup.send(
-            "❌ У вас немає прав `Manage Messages`.", ephemeral=True
+            "❌ У вас немає прав `Manage Messages` у цьому каналі.", ephemeral=True
         )
         return
     if count < 1 or count > 100:
