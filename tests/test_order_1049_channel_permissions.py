@@ -81,7 +81,13 @@ class ClearCommandPermissionTests(unittest.TestCase):
             if isinstance(node, ast.Call)
             and ast.unparse(node.func) == "interaction.followup.send"
             and node.args
-            and "Опитування" in ast.unparse(node.args[0])
+            and isinstance(node.args[0], ast.JoinedStr)
+            and any(
+                isinstance(part, ast.FormattedValue)
+                and isinstance(part.value, ast.Name)
+                and part.value.id == "question"
+                for part in node.args[0].values
+            )
         ]
         self.assertEqual(len(calls), 1)
         keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords}
