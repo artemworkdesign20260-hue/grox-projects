@@ -35,21 +35,43 @@ async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(f"Pong! Latency: {latency_ms} ms")
 
 
+guild_commands_copied: set[int] = set()
+
+
+async def sync_guild_commands(guild: discord.Guild) -> int:
+    """Copy global command definitions once, then sync only this guild."""
+    if guild.id not in guild_commands_copied:
+        tree.copy_global_to(guild=guild)
+        guild_commands_copied.add(guild.id)
+    synced = await tree.sync(guild=guild)
+    return len(synced)
+
+
 @client.event
 async def on_ready():
     """Подія, що спрацьовує після підключення до Discord."""
     global discord_ready, commands_synced
     discord_ready = False
+    commands_synced = False
     logger.info(f"Logged in as {client.user} (ID: {client.user.id})")
-    # Mark ready only after Discord accepts the command sync.
+    # Mark ready only after every joined guild accepts the command sync.
     try:
-        await tree.sync()
+        synced_total = 0
+        for guild in client.guilds:
+            synced_total += await sync_guild_commands(guild)
     except Exception:
-        logger.exception("Failed to sync slash commands; bot remains not ready.")
+        logger.exception("Failed to sync guild slash commands; bot remains not ready.")
         return
     commands_synced = True
     discord_ready = True
-    logger.info("Slash commands synced successfully.")
+    logger.info("Guild-scoped slash commands synced successfully: %s", synced_total)
+
+
+@client.event
+async def on_guild_join(guild: discord.Guild):
+    """Synchronize this bot's commands immediately after it joins a server."""
+    synced_count = await sync_guild_commands(guild)
+    logger.info("Synced %s slash commands for new guild %s.", synced_count, guild.id)
 
 
 @client.event
