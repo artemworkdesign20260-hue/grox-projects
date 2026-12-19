@@ -1,5 +1,8 @@
 name: Generated Discord bots CI
 
+permissions:
+  contents: read
+
 on:
   push:
   pull_request:
@@ -9,6 +12,7 @@ jobs:
   validate:
     name: Python ${{ matrix.python-version }} — generated bots
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -16,6 +20,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -64,3 +70,5 @@ jobs:
           PY
       - name: Compile all generated Python modules
         run: python -m compileall -q generated_projects
+      - name: Run generated bot regression tests
+        run: python -m unittest discover -s tests -v
