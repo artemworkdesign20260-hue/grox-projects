@@ -344,7 +344,11 @@ async def on_message(message: discord.Message) -> None:
         async with conversation_lock:
             async with message.channel.typing():
                 answer = await generate_chat_reply(message, prompt)
-        await message.reply(answer, mention_author=False)
+        await message.reply(
+            answer,
+            mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
     except Exception:
         logging.exception("Помилка під час генерації відповіді в чаті")
         try:
@@ -427,9 +431,10 @@ async def clear(interaction: Interaction, count: int) -> None:
             "❌ Ця команда працює лише в текстових каналах або гілках.", ephemeral=True
         )
         return
-    if not interaction.user.guild_permissions.manage_messages:
+    user_channel_permissions = interaction.channel.permissions_for(interaction.user)
+    if not user_channel_permissions.manage_messages:
         await interaction.followup.send(
-            "❌ У вас немає прав `Manage Messages`.", ephemeral=True
+            "❌ У вас немає прав `Manage Messages` у цьому каналі.", ephemeral=True
         )
         return
     if count < 1 or count > 100:
@@ -692,6 +697,7 @@ async def poll(interaction: Interaction, question: str) -> None:
         message = await interaction.followup.send(
             f"📊 **Опитування:** {question}",
             wait=True,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
     except discord.HTTPException:
         logging.exception("Не вдалося надіслати повідомлення опитування")
