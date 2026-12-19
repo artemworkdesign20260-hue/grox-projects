@@ -52,5 +52,44 @@ class ClearCommandPermissionTests(unittest.TestCase):
         )
 
 
+    def test_ai_replies_disable_all_discord_mentions(self):
+        handler = next(
+            node for node in self.tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "on_message"
+        )
+        calls = [
+            node for node in ast.walk(handler)
+            if isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "message.reply"
+            and node.args
+            and ast.unparse(node.args[0]) == "answer"
+        ]
+        self.assertEqual(len(calls), 1)
+        keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords}
+        self.assertEqual(
+            keywords.get("allowed_mentions"),
+            "discord.AllowedMentions.none()",
+        )
+
+    def test_poll_question_cannot_trigger_discord_mentions(self):
+        poll = next(
+            node for node in self.tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "poll"
+        )
+        calls = [
+            node for node in ast.walk(poll)
+            if isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "interaction.followup.send"
+            and node.args
+            and "Опитування" in ast.unparse(node.args[0])
+        ]
+        self.assertEqual(len(calls), 1)
+        keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords}
+        self.assertEqual(
+            keywords.get("allowed_mentions"),
+            "discord.AllowedMentions.none()",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
