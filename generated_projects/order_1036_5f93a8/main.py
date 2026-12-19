@@ -32,16 +32,41 @@ async def ping(interaction: discord.Interaction):
     await interaction.response.send_message(f"Pong! Latency: {latency_ms} ms")
 
 
+guild_commands_copied: set[int] = set()
+
+
+async def sync_guild_commands(guild: discord.Guild) -> int:
+    """Copy global command definitions once, then sync only this guild."""
+    if guild.id not in guild_commands_copied:
+        tree.copy_global_to(guild=guild)
+        guild_commands_copied.add(guild.id)
+    synced = await tree.sync(guild=guild)
+    return len(synced)
+
+
 @bot.event
 async def on_ready():
     global discord_ready, commands_synced
     discord_ready = False
-    await tree.sync()
+    commands_synced = False
+    try:
+        synced_total = 0
+        for guild in bot.guilds:
+            synced_total += await sync_guild_commands(guild)
+    except Exception as error:
+        print(f"Slash command sync failed; bot remains not ready ({type(error).__name__}).")
+        return
     commands_synced = True
     discord_ready = True
     bot_id = bot.user.id if bot.user else None
     print(f"Logged in as {bot.user} (ID: {bot_id})")
-    print("Slash commands synced; Discord is ready.")
+    print(f"Guild-scoped slash commands synced: {synced_total}. Discord is ready.")
+
+
+@bot.event
+async def on_guild_join(guild: discord.Guild):
+    synced_count = await sync_guild_commands(guild)
+    print(f"Synced {synced_count} slash commands for new guild {guild.id}.")
 
 
 @bot.event
