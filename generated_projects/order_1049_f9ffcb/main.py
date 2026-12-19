@@ -344,7 +344,11 @@ async def on_message(message: discord.Message) -> None:
         async with conversation_lock:
             async with message.channel.typing():
                 answer = await generate_chat_reply(message, prompt)
-        await message.reply(answer, mention_author=False)
+        await message.reply(
+            answer,
+            mention_author=False,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
     except Exception:
         logging.exception("Помилка під час генерації відповіді в чаті")
         try:
@@ -693,6 +697,7 @@ async def poll(interaction: Interaction, question: str) -> None:
         message = await interaction.followup.send(
             f"📊 **Опитування:** {question}",
             wait=True,
+            allowed_mentions=discord.AllowedMentions.none(),
         )
     except discord.HTTPException:
         logging.exception("Не вдалося надіслати повідомлення опитування")
