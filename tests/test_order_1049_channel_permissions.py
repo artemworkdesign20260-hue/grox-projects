@@ -16,15 +16,25 @@ class ClearCommandPermissionTests(unittest.TestCase):
             node for node in self.tree.body
             if isinstance(node, ast.AsyncFunctionDef) and node.name == "clear"
         )
-        expected = (
-            "interaction.channel.permissions_for(interaction.user).manage_messages"
+        assignments = [
+            node for node in ast.walk(clear)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "user_channel_permissions"
+                for target in node.targets
+            )
+        ]
+        self.assertEqual(len(assignments), 1)
+        self.assertEqual(
+            ast.unparse(assignments[0].value),
+            "interaction.channel.permissions_for(interaction.user)",
         )
-        actual = [
+        attributes = [
             ast.unparse(node)
             for node in ast.walk(clear)
             if isinstance(node, ast.Attribute)
         ]
-        self.assertIn(expected, actual)
+        self.assertIn("user_channel_permissions.manage_messages", attributes)
 
     def test_clear_does_not_use_server_only_permission_for_user(self):
         clear = next(
