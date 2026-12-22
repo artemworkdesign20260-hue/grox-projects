@@ -201,7 +201,13 @@ jobs:
         run: |
           set -euo pipefail
           image_name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/grox-generated-projects"
-          image_tag="$image_name:sha-$PROJECT_COMMIT_SHA"
+          if [[ "$PROJECT_BRANCH" =~ ^generated-projects/order_([0-9]+)_[0-9a-f]{6}$ ]]; then
+            order_id="${BASH_REMATCH[1]}"
+          else
+            echo "Invalid generated project branch; refusing to publish an image." >&2
+            exit 1
+          fi
+          image_tag="$image_name:order-$order_id-sha-$PROJECT_COMMIT_SHA"
 
           # Reject a branch move that happened while the image was built or tested.
           remote_branch_sha=$(git -C source ls-remote origin "refs/heads/$PROJECT_BRANCH" | cut -f1)
