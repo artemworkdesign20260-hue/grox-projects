@@ -221,7 +221,7 @@ jobs:
           # RepoDigests metadata is not guaranteed to be populated after push.
           inspect_output=$(docker buildx imagetools inspect "$image_tag")
           mapfile -t digests < <(
-            printf '%s\\n' "$inspect_output" |
+            printf '%s\n' "$inspect_output" |
               awk '/^Digest:/ { print $2 }' |
               sort -u
           )
