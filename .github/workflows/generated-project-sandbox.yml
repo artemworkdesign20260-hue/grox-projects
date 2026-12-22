@@ -175,6 +175,8 @@ jobs:
       - name: Run self-test without network or secrets
         id: sandbox
         shell: bash
+        env:
+          PROJECT_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           container_name="grox-generated-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -206,6 +208,7 @@ jobs:
           # redact common credential formats before the log leaves the runner.
           python3 - "$log_file" "$RUNNER_TEMP/grox-sandbox-diagnostics/diagnostic.txt" "$exit_code" <<'PY'
           import json
+          import os
           import pathlib
           import re
           import sys
@@ -213,20 +216,20 @@ jobs:
           source, destination, exit_code = sys.argv[1:]
           raw = pathlib.Path(source).read_bytes()[-65536:]
           text = raw.decode("utf-8", errors="replace")
-          text = re.sub(r"\\x1b\\[[0-?]*[ -/]*[@-~]", "", text)
-          text = "".join(ch for ch in text if ch in "\\n\\r\\t" or ord(ch) >= 32)
+          text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+          text = "".join(ch for ch in text if ch in "\n\r\t" or ord(ch) >= 32)
           patterns = (
-              (r"(?i)(authorization\\s*[:=]\\s*bearer\\s+)\\S+", r"\\1[REDACTED]"),
-              (r"(?i)\\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\\b", "[REDACTED_TOKEN]"),
-              (r"(?i)(token|password|secret|api[_-]?key)(\\s*[:=]\\s*)([^\\s,;]+)", r"\\1\\2[REDACTED]"),
-              (r"(https?://)[^/@\\s:]+:[^/@\\s]+@", r"\\1[REDACTED]@"),
+              (r"(?i)(authorization\s*[:=]\s*bearer\s+)\S+", r"\1[REDACTED]"),
+              (r"(?i)\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})\b", "[REDACTED_TOKEN]"),
+              (r"(?i)(token|password|secret|api[_-]?key)(\s*[:=]\s*)([^\s,;]+)", r"\1\2[REDACTED]"),
+              (r"(https?://)[^/@\s:]+:[^/@\s]+@", r"\1[REDACTED]@"),
           )
           for pattern, replacement in patterns:
               text = re.sub(pattern, replacement, text)
           report = {
               "schema_version": 1,
               "repository": __import__("os").environ["GITHUB_REPOSITORY"],
-              "source_commit_sha": __import__("os").environ["GITHUB_SHA"],
+              "source_commit_sha": os.environ["PROJECT_COMMIT_SHA"],
               "workflow_run_id": int(__import__("os").environ["GITHUB_RUN_ID"]),
               "run_attempt": int(__import__("os").environ["GITHUB_RUN_ATTEMPT"]),
               "exit_code": int(exit_code),
@@ -234,7 +237,7 @@ jobs:
               "truncated": len(raw) == 65536,
           }
           pathlib.Path(destination).write_text(
-              json.dumps(report, ensure_ascii=True, sort_keys=True) + "\\n",
+              json.dumps(report, ensure_ascii=True, sort_keys=True) + "\n",
               encoding="utf-8",
           )
           PY
