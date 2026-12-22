@@ -217,9 +217,12 @@ jobs:
           docker tag grox-generated-smoke "$image_tag"
           docker push "$image_tag"
 
+          # Query the registry itself for the manifest digest. Local
+          # RepoDigests metadata is not guaranteed to be populated after push.
+          inspect_output=$(docker buildx imagetools inspect "$image_tag")
           mapfile -t digests < <(
-            docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_tag" |
-              awk -F@ -v image="$image_name" '$1 == image { print $2 }' |
+            printf '%s\\n' "$inspect_output" |
+              awk '/^Digest:/ { print $2 }' |
               sort -u
           )
           [[ "${#digests[@]}" -eq 1 ]]
