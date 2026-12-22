@@ -162,7 +162,7 @@ jobs:
           RUN python -m pip install --no-cache-dir --only-binary=:all: --no-compile -r requirements.txt
           COPY . .
           USER 65532:65532
-          ENTRYPOINT ["python", "main.py", "--self-test"]
+          ENTRYPOINT ["python", "main.py"]
           DOCKER
           docker build --pull --platform linux/amd64 --tag grox-generated-smoke --file "$RUNNER_TEMP/Grox.Dockerfile" "$RUNNER_TEMP/grox-project"
 
@@ -189,7 +189,7 @@ jobs:
             --user 65532:65532 \
             --env HOME=/tmp \
             --env PYTHONDONTWRITEBYTECODE=1 \
-            grox-generated-smoke
+            grox-generated-smoke --self-test
 
       - name: Publish the exact tested image to GHCR
         id: publish
