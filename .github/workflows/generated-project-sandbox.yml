@@ -181,10 +181,7 @@ jobs:
           set -euo pipefail
           container_name="grox-generated-smoke-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           log_file="$RUNNER_TEMP/grox-sandbox-diagnostics/self-test.log"
-          cleanup() {
-            docker rm -f "$container_name" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
+          trap 'docker rm -f "$container_name" >/dev/null 2>&1 || true' EXIT
           if timeout --signal=TERM --kill-after=10s 120s docker run \
             --name "$container_name" \
             --rm \
