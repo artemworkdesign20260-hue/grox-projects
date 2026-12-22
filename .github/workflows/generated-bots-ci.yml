@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Lint trusted sandbox GitHub Actions workflow
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/generated-project-sandbox.yml
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
