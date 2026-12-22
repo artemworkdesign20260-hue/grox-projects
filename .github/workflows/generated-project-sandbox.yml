@@ -250,7 +250,7 @@ jobs:
               "platform": "linux/amd64",
               "sandbox_conclusion": "success",
           }
-          pathlib.Path(path).write_text(json.dumps(evidence, sort_keys=True) + "\\n", encoding="utf-8")
+          pathlib.Path(path).write_text(json.dumps(evidence, sort_keys=True) + "\n", encoding="utf-8")
           PY
 
           echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
