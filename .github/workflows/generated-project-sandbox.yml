@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: generated-smoke-${{ github.event.workflow_run.head_sha }}
@@ -56,7 +57,7 @@ jobs:
           set -euo pipefail
           actual_sha=$(git -C source rev-parse HEAD)
           [[ "$actual_sha" == "$PROJECT_COMMIT_SHA" ]]
-          remote_branch_sha=$(git ls-remote origin "refs/heads/$PROJECT_BRANCH" | cut -f1)
+          remote_branch_sha=$(git -C source ls-remote origin "refs/heads/$PROJECT_BRANCH" | cut -f1)
           [[ "$remote_branch_sha" =~ ^[0-9a-f]{40}$ ]]
           [[ "$remote_branch_sha" == "$PROJECT_COMMIT_SHA" ]]
 
@@ -163,7 +164,7 @@ jobs:
           USER 65532:65532
           ENTRYPOINT ["python", "main.py", "--self-test"]
           DOCKER
-          docker build --pull --tag grox-generated-smoke --file "$RUNNER_TEMP/Grox.Dockerfile" "$RUNNER_TEMP/grox-project"
+          docker build --pull --platform linux/amd64 --tag grox-generated-smoke --file "$RUNNER_TEMP/Grox.Dockerfile" "$RUNNER_TEMP/grox-project"
 
       - name: Run self-test without network or secrets
         shell: bash
@@ -189,3 +190,76 @@ jobs:
             --env HOME=/tmp \
             --env PYTHONDONTWRITEBYTECODE=1 \
             grox-generated-smoke
+
+      - name: Publish the exact tested image to GHCR
+        id: publish
+        shell: bash
+        env:
+          PROJECT_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PROJECT_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image_name="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/grox-generated-projects"
+          image_tag="$image_name:sha-$PROJECT_COMMIT_SHA"
+
+          # Reject a branch move that happened while the image was built or tested.
+          remote_branch_sha=$(git -C source ls-remote origin "refs/heads/$PROJECT_BRANCH" | cut -f1)
+          [[ "$remote_branch_sha" == "$PROJECT_COMMIT_SHA" ]]
+
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag grox-generated-smoke "$image_tag"
+          docker push "$image_tag"
+
+          mapfile -t digests < <(
+            docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_tag" |
+              awk -F@ -v image="$image_name" '$1 == image { print $2 }' |
+              sort -u
+          )
+          [[ "${#digests[@]}" -eq 1 ]]
+          digest="${digests[0]}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image_ref="$image_name@$digest"
+
+          mkdir -p "$RUNNER_TEMP/grox-image-evidence"
+          python3 - "$RUNNER_TEMP/grox-image-evidence/evidence.json" "$PROJECT_BRANCH" "$PROJECT_COMMIT_SHA" "$image_ref" "$digest" <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import sys
+
+          path, branch, commit_sha, image_ref, digest = sys.argv[1:]
+          if not re.fullmatch(r"generated-projects/order_[0-9]+_[0-9a-f]{6}", branch):
+              raise SystemExit("Invalid generated branch in image evidence.")
+          if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+              raise SystemExit("Invalid project SHA in image evidence.")
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              raise SystemExit("Invalid image digest in image evidence.")
+          if not image_ref.endswith("@" + digest):
+              raise SystemExit("Image reference does not contain the exact digest.")
+          evidence = {
+              "schema_version": 1,
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "project_branch": branch,
+              "project_commit_sha": commit_sha,
+              "workflow_run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "image_ref": image_ref,
+              "image_digest": digest,
+              "platform": "linux/amd64",
+              "sandbox_conclusion": "success",
+          }
+          pathlib.Path(path).write_text(json.dumps(evidence, sort_keys=True) + "\\n", encoding="utf-8")
+          PY
+
+          echo "image_ref=$image_ref" >> "$GITHUB_OUTPUT"
+          echo "Published tested image by digest: $image_ref"
+
+      - name: Upload immutable image evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: grox-image-evidence-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/grox-image-evidence/evidence.json
+          if-no-files-found: error
+          retention-days: 90
