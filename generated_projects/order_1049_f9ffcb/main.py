@@ -462,9 +462,14 @@ async def clear(interaction: Interaction, count: int) -> None:
             "❌ У вас немає прав `Manage Messages`.", ephemeral=True
         )
         return
-    if not is_valid_clear_count(count):
+    if count < 1 or count > 100:
         await interaction.followup.send(
             "❌ Кількість повинна бути в діапазоні 1‑100.", ephemeral=True
+        )
+        return
+    if not is_valid_clear_count(count):
+        await interaction.followup.send(
+            "❌ Кількість повинна бути цілим числом у діапазоні 1‑100.", ephemeral=True
         )
         return
     bot_member = interaction.guild.me
@@ -789,6 +794,7 @@ def test_trim_chat_history() -> None:
 
 def run_self_tests() -> None:
     """Run only deterministic local assertions; never start external services."""
+    assert is_valid_clear_count(1) is True
     test_is_valid_clear_count()
     test_is_valid_moderation_reason()
     test_is_valid_discord_user_id()
