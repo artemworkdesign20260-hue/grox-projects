@@ -77,20 +77,20 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
-def trim_chat_history(history: object) -> bool:
+def trim_chat_history(history: object) -> list[dict[str, str]] | None:
     """Keep recent context within budget; reject malformed input without side effects."""
     if not isinstance(history, list):
-        return False
+        return None
     if any(
         not isinstance(item, dict) or not isinstance(item.get("content", ""), str)
         for item in history
     ):
-        return False
+        return None
     if len(history) > MAX_HISTORY_MESSAGES:
         del history[:-MAX_HISTORY_MESSAGES]
     while history and sum(len(item.get("content", "")) for item in history) > MAX_HISTORY_CHARS:
         history.pop(0)
-    return True
+    return history
 
 
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
@@ -770,24 +770,21 @@ def test_is_valid_discord_user_id() -> None:
 
 def test_trim_chat_history() -> None:
     recent = [{"role": "user", "content": f"message-{index}"} for index in range(10)]
-    assert trim_chat_history(recent) is True
-    assert len(recent) == MAX_HISTORY_MESSAGES
-    assert recent[0]["content"] == "message-2"
+    expected_recent = recent[-MAX_HISTORY_MESSAGES:]
+    assert trim_chat_history(recent) == expected_recent
 
     boundary = [{"role": "user", "content": str(index)} for index in range(MAX_HISTORY_MESSAGES)]
-    assert trim_chat_history(boundary) is True
-    assert len(boundary) == MAX_HISTORY_MESSAGES
+    expected_boundary = boundary[:]
+    assert trim_chat_history(boundary) == expected_boundary
 
     oversized = [{"role": "user", "content": "x" * 3000} for _ in range(3)]
-    assert trim_chat_history(oversized) is True
-    assert len(oversized) == 2
-    assert sum(len(item["content"]) for item in oversized) <= MAX_HISTORY_CHARS
+    expected_oversized = oversized[1:]
+    assert trim_chat_history(oversized) == expected_oversized
 
     empty: list[dict[str, str]] = []
-    assert trim_chat_history(empty) is True
-    assert empty == []
-    assert trim_chat_history(None) is False
-    assert trim_chat_history([{"role": "user", "content": 42}]) is False
+    assert trim_chat_history(empty) == []
+    assert trim_chat_history(None) is None
+    assert trim_chat_history([{"role": "user", "content": 42}]) is None
 
 
 def run_self_tests() -> None:
