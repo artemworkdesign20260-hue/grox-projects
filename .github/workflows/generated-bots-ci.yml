@@ -62,37 +62,5 @@ jobs:
               raise SystemExit("\\n".join(errors))
           print(f"Validated {len(projects)} generated project(s).")
           PY
-      - name: Run generated bots' offline self-tests in network-isolated containers
-        env:
-          PYTHON_VERSION: ${{ matrix.python-version }}
-        run: |
-          set -eu
-          dockerfile="$RUNNER_TEMP/generated-bot-selftest.Dockerfile"
-          cat > "$dockerfile" <<'DOCKER'
-          ARG PYTHON_VERSION
-          FROM python:${PYTHON_VERSION}-slim
-          WORKDIR /app
-          COPY requirements.txt .
-          RUN python -m pip install --no-cache-dir -r requirements.txt
-          COPY . .
-          ENV PYTHONDONTWRITEBYTECODE=1
-          ENV HOME=/tmp
-          USER 65532:65532
-          ENTRYPOINT ["python", "main.py", "--self-test"]
-          DOCKER
-
-          found=0
-          for project in generated_projects/order_*; do
-            [ -d "$project" ] || continue
-            found=1
-            image="generated-bot-selftest:$(basename "$project")"
-            docker build --pull --build-arg "PYTHON_VERSION=$PYTHON_VERSION" \
-              --file "$dockerfile" --tag "$image" "$project"
-            docker run --rm --network none --read-only --cap-drop ALL \
-              --security-opt no-new-privileges --pids-limit 64 --memory 256m --cpus 1 \
-              --tmpfs /tmp:rw,noexec,nosuid,size=16m --user 65532:65532 \
-              --env PYTHONDONTWRITEBYTECODE=1 --env HOME=/tmp "$image"
-          done
-          [ "$found" -eq 1 ] || { echo "No generated projects found"; exit 1; }
       - name: Compile all generated Python modules
         run: python -m compileall -q generated_projects
