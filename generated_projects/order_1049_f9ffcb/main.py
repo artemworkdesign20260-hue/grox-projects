@@ -561,7 +561,7 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 
 @bot.tree.command(name="ban", description="Забанити користувача.")
 @app_commands.guild_only()
-@app_commands.describe(target="Користувач для бану", reason="Причина")
+@app_commands.describe(member="Користувач для бану", reason="Причина")
 async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
     await interaction.response.defer()
     if not is_valid_moderation_reason(reason):
