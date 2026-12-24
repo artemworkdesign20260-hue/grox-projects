@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 import logging
 from collections import OrderedDict
 
@@ -49,18 +50,47 @@ MAX_CHAT_SESSIONS = 500
 MAX_HISTORY_MESSAGES = 8
 MAX_HISTORY_CHARS = 8000
 MAX_MESSAGE_CHARS = 2500
+
+def is_valid_clear_count(count: object) -> bool:
+    """Return whether a requested message deletion count is within Discord-safe bounds."""
+    return type(count) is int and 1 <= count <= 100
+
+
+def is_valid_moderation_reason(reason: object) -> bool:
+    """Return whether a moderation reason fits the command's input limit."""
+    return isinstance(reason, str) and len(reason) <= 450
+
+
+def is_valid_discord_user_id(user_id: object) -> bool:
+    """Return whether a Discord snowflake was supplied as 17–20 ASCII digits."""
+    return (
+        isinstance(user_id, str)
+        and user_id.isascii()
+        and user_id.isdigit()
+        and 17 <= len(user_id) <= 20
+    )
+
+
 # Fixed striped locks serialize updates to the same conversation without an unbounded lock map.
 CHAT_LOCKS = [asyncio.Lock() for _ in range(32)]
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
-def trim_chat_history(history: list[dict[str, str]]) -> None:
-    """Keep recent context within a safe character/token budget."""
+def trim_chat_history(history: object) -> list[dict[str, str]] | None:
+    """Keep recent context within budget; reject malformed input without side effects."""
+    if not isinstance(history, list):
+        return None
+    if any(
+        not isinstance(item, dict) or not isinstance(item.get("content", ""), str)
+        for item in history
+    ):
+        return None
     if len(history) > MAX_HISTORY_MESSAGES:
         del history[:-MAX_HISTORY_MESSAGES]
     while history and sum(len(item.get("content", "")) for item in history) > MAX_HISTORY_CHARS:
         history.pop(0)
+    return history
 
 
 async def generate_chat_reply(message: discord.Message, prompt: str) -> str:
@@ -437,6 +467,11 @@ async def clear(interaction: Interaction, count: int) -> None:
             "❌ Кількість повинна бути в діапазоні 1‑100.", ephemeral=True
         )
         return
+    if not is_valid_clear_count(count):
+        await interaction.followup.send(
+            "❌ Кількість повинна бути цілим числом у діапазоні 1‑100.", ephemeral=True
+        )
+        return
     bot_member = interaction.guild.me
     channel_permissions = (
         interaction.channel.permissions_for(bot_member)
@@ -457,9 +492,16 @@ async def clear(interaction: Interaction, count: int) -> None:
         try:
             deleted = await interaction.channel.purge(limit=count, bulk=True)
         except discord.HTTPException as error:
-            if getattr(error, "code", None) != 50034:
+            if getattr(error, "code", None) == 50034:
+                deleted = []
+                async for old_message in interaction.channel.history(limit=count):
+                    try:
+                        await old_message.delete()
+                        deleted.append(old_message)
+                    except discord.NotFound:
+                        continue
+            else:
                 raise
-            deleted = await interaction.channel.purge(limit=count, bulk=False)
         await interaction.followup.send(f"✅ Видалено {len(deleted)} повідомлень.", ephemeral=True)
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав видаляти повідомлення.", ephemeral=True)
@@ -476,7 +518,7 @@ async def clear(interaction: Interaction, count: int) -> None:
 @app_commands.describe(member="Користувач", reason="Причина")
 async def kick(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
     await interaction.response.defer()
-    if len(reason) > 450:
+    if not is_valid_moderation_reason(reason):
         await interaction.followup.send("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
     guild = interaction.guild
@@ -486,7 +528,12 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
         )
         return
     bot_member = guild.me
-    if bot_member is None or not bot_member.guild_permissions.kick_members:
+    if bot_member is None:
+        await interaction.followup.send(
+            "❌ Не вдалося визначити учасника-бота на сервері.", ephemeral=True
+        )
+        return
+    if not bot_member.guild_permissions.kick_members:
         await interaction.followup.send(
             "❌ Бот не має серверного права `Kick Members`.", ephemeral=True
         )
@@ -520,10 +567,10 @@ async def kick(interaction: Interaction, member: discord.Member, reason: str = "
 
 @bot.tree.command(name="ban", description="Забанити користувача.")
 @app_commands.guild_only()
-@app_commands.describe(target="Користувач для бану", reason="Причина")
-async def ban(interaction: Interaction, target: discord.Member, reason: str = "Немає") -> None:
+@app_commands.describe(member="Користувач для бану", reason="Причина")
+async def ban(interaction: Interaction, member: discord.Member, reason: str = "Немає") -> None:
     await interaction.response.defer()
-    if len(reason) > 450:
+    if not is_valid_moderation_reason(reason):
         await interaction.followup.send("❌ Причина має бути не довшою за 450 символів.", ephemeral=True)
         return
     guild = interaction.guild
@@ -533,30 +580,35 @@ async def ban(interaction: Interaction, target: discord.Member, reason: str = "�
         )
         return
     bot_member = guild.me
-    if bot_member is None or not bot_member.guild_permissions.ban_members:
+    if bot_member is None:
+        await interaction.followup.send(
+            "❌ Не вдалося визначити учасника-бота на сервері.", ephemeral=True
+        )
+        return
+    if not bot_member.guild_permissions.ban_members:
         await interaction.followup.send(
             "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
-    if target.id in (guild.owner_id, bot.user.id, interaction.user.id):
+    if member.id in (guild.owner_id, bot.user.id, interaction.user.id):
         await interaction.followup.send(
             "❌ Не можна забанити власника сервера, самого бота або себе.", ephemeral=True
         )
         return
-    if target.top_role >= bot_member.top_role:
+    if member.top_role >= bot_member.top_role:
         await interaction.followup.send(
             "❌ Роль бота має бути вища за роль цього користувача.", ephemeral=True
         )
         return
-    if interaction.user.id != guild.owner_id and target.top_role >= interaction.user.top_role:
+    if interaction.user.id != guild.owner_id and member.top_role >= interaction.user.top_role:
         await interaction.followup.send(
             "❌ Ваша найвища роль має бути вища за роль цього користувача.", ephemeral=True
         )
         return
     try:
-        await target.ban(reason=reason)
+        await member.ban(reason=reason)
         await interaction.followup.send(
-            f"✅ Користувач {target.mention} забанено. Причина: {reason}"
+            f"✅ Користувач {member.mention} забанено. Причина: {reason}"
         )
     except discord.Forbidden:
         await interaction.followup.send("❌ Бот не має прав забанити цього користувача.")
@@ -570,11 +622,7 @@ async def ban(interaction: Interaction, target: discord.Member, reason: str = "�
 @app_commands.describe(user_id="ID користувача")
 async def unban(interaction: Interaction, user_id: str) -> None:
     await interaction.response.defer()
-    if not (
-        user_id.isascii()
-        and user_id.isdigit()
-        and 17 <= len(user_id) <= 20
-    ):
+    if not is_valid_discord_user_id(user_id):
         await interaction.followup.send(
             "❌ Введи коректний Discord ID: від 17 до 20 цифр.", ephemeral=True
         )
@@ -590,11 +638,12 @@ async def unban(interaction: Interaction, user_id: str) -> None:
             "❌ Бот не має серверного права `Ban Members`.", ephemeral=True
         )
         return
+    user_id = discord.Object(id=int(user_id))
     try:
-        ban_entry = await interaction.guild.fetch_ban(discord.Object(id=int(user_id)))
-        await interaction.guild.unban(ban_entry.user)
+        await interaction.guild.fetch_ban(user_id)
+        await interaction.guild.unban(user_id)
         await interaction.followup.send(
-            f"✅ Бан знято у користувача {ban_entry.user} (ID: {user_id})",
+            f"✅ Бан знято у користувача з ID: {user_id.id}",
             ephemeral=True,
         )
     except discord.NotFound:
@@ -713,6 +762,62 @@ async def poll(interaction: Interaction, question: str) -> None:
 
 # ---------- Запуск ----------
 PORT = int(os.getenv("PORT", "10000"))
+
+# ---------- Offline deterministic self-tests ----------
+def test_is_valid_clear_count() -> None:
+    assert is_valid_clear_count(1) is True
+    assert is_valid_clear_count(100) is True
+    assert is_valid_clear_count(0) is False
+    assert is_valid_clear_count(101) is False
+    assert is_valid_clear_count(True) is False
+    assert is_valid_clear_count("10") is False
+
+
+def test_is_valid_moderation_reason() -> None:
+    assert is_valid_moderation_reason("Причина") is True
+    assert is_valid_moderation_reason("x" * 450) is True
+    assert is_valid_moderation_reason("x" * 451) is False
+    assert is_valid_moderation_reason(None) is False
+
+
+def test_is_valid_discord_user_id() -> None:
+    assert is_valid_discord_user_id("12345678901234567") is True
+    assert is_valid_discord_user_id("12345678901234567890") is True
+    assert is_valid_discord_user_id("1234567890123456") is False
+    assert is_valid_discord_user_id("123456789012345678901") is False
+    assert is_valid_discord_user_id("１２３４５６７８９０１２３４５６７") is False
+    assert is_valid_discord_user_id("12345x78901234567") is False
+    assert is_valid_discord_user_id(None) is False
+
+
+def test_trim_chat_history() -> None:
+    recent = [{"role": "user", "content": f"message-{index}"} for index in range(10)]
+    expected_recent = recent[-MAX_HISTORY_MESSAGES:]
+    assert trim_chat_history(recent) == expected_recent
+
+    boundary = [{"role": "user", "content": str(index)} for index in range(MAX_HISTORY_MESSAGES)]
+    expected_boundary = boundary[:]
+    assert trim_chat_history(boundary) == expected_boundary
+
+    oversized = [{"role": "user", "content": "x" * 3000} for _ in range(3)]
+    expected_oversized = oversized[1:]
+    assert trim_chat_history(oversized) == expected_oversized
+
+    empty: list[dict[str, str]] = []
+    assert trim_chat_history(empty) == []
+    assert trim_chat_history(None) is None
+    assert trim_chat_history([{"role": "user", "content": 42}]) is None
+
+
+def run_self_tests() -> None:
+    """Run only deterministic local assertions; never start external services."""
+    assert is_valid_clear_count(1) is True
+    test_is_valid_clear_count()
+    test_is_valid_moderation_reason()
+    test_is_valid_discord_user_id()
+    test_trim_chat_history()
+
+
 async def main() -> None:
     token = os.getenv("DISCORD_TOKEN")
     if not token:
@@ -726,4 +831,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    if "--self-test" in sys.argv:
+        run_self_tests()
+        logging.info("Offline self-tests passed.")
+    else:
+        asyncio.run(main())
